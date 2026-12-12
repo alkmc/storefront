@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -217,4 +220,40 @@ func TestCORS_AllowsAuthorizationHeader(t *testing.T) {
 	if !strings.Contains(allowed, "authorization") {
 		t.Errorf("preflight does not allow Authorization: %q", allowed)
 	}
+}
+
+func TestNewMiddleware_RequiresRequestTimeout(t *testing.T) {
+	if _, err := NewMiddleware(MiddlewareCfg{}); err == nil {
+		t.Fatal("NewMiddleware without RequestTimeout succeeded, want an error")
+	}
+}
+
+// TestRequestTimeout pins the deadline that must fire before WriteTimeout.
+func TestRequestTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = time.Second
+		mw, err := NewMiddleware(MiddlewareCfg{RequestTimeout: timeout})
+		if err != nil {
+			t.Fatalf("NewMiddleware: %v", err)
+		}
+		var (
+			deadline time.Time
+			ctxErr   error
+		)
+		next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			deadline, _ = r.Context().Deadline()
+			ctxErr = r.Context().Err()
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+		mw(next).ServeHTTP(httptest.NewRecorder(), req)
+
+		if want := time.Now().Add(timeout); !deadline.Equal(want) {
+			t.Errorf("handler deadline = %v, want %v", deadline, want)
+		}
+		if !errors.Is(ctxErr, context.Canceled) {
+			t.Errorf("handler ctx error = %v, want %v once the client is gone", ctxErr, context.Canceled)
+		}
+	})
 }

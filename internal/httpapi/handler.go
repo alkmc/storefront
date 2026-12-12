@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"time"
 	"uuid"
 
 	"github.com/alkmc/storefront/internal/auth"
@@ -28,9 +27,8 @@ type (
 		FindOrders(context.Context, domain.UserID, domain.Cursor, int) (domain.OrderPage, error)
 	}
 	Handler struct {
-		logger         *slog.Logger
-		processor      processor
-		requestTimeout time.Duration
+		logger    *slog.Logger
+		processor processor
 	}
 	moneyInput struct {
 		MinorAmount int64           `json:"minorAmount"`
@@ -52,11 +50,10 @@ type (
 )
 
 // NewHandler returns a product API handler.
-func NewHandler(p processor, requestTimeout time.Duration, l *slog.Logger) *Handler {
+func NewHandler(p processor, l *slog.Logger) *Handler {
 	return new(Handler{
-		logger:         l,
-		processor:      p,
-		requestTimeout: requestTimeout,
+		logger:    l,
+		processor: p,
 	})
 }
 
@@ -67,10 +64,7 @@ func (h *Handler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), h.requestTimeout)
-	defer cancel()
-
-	p, err := h.processor.FindByID(ctx, domain.ProductID(id))
+	p, err := h.processor.FindByID(r.Context(), domain.ProductID(id))
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			respondError(w, http.StatusNotFound, "product not found")
@@ -98,10 +92,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), h.requestTimeout)
-	defer cancel()
-
-	page, err := h.processor.FindAll(ctx, cursor, limit)
+	page, err := h.processor.FindAll(r.Context(), cursor, limit)
 	if err != nil {
 		h.respondServerError(w, err, "failed to find all products", slog.Any("error", err))
 		return
@@ -127,10 +118,7 @@ func (h *Handler) Add(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), h.requestTimeout)
-	defer cancel()
-
-	result, err := h.processor.Create(ctx, p)
+	result, err := h.processor.Create(r.Context(), p)
 	if err != nil {
 		h.respondServerError(w, err, "failed to create product", slog.Any("error", err))
 		return
@@ -145,10 +133,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), h.requestTimeout)
-	defer cancel()
-
-	if err := h.processor.Delete(ctx, domain.ProductID(id)); err != nil {
+	if err := h.processor.Delete(r.Context(), domain.ProductID(id)); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			respondError(w, http.StatusNotFound, "unable to delete product, which does not exist")
 			return
@@ -190,10 +175,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), h.requestTimeout)
-	defer cancel()
-
-	updated, err := h.processor.Update(ctx, p)
+	updated, err := h.processor.Update(r.Context(), p)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			respondError(w, http.StatusNotFound, "unable to update product, which does not exist")
@@ -240,10 +222,9 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), h.requestTimeout)
-	defer cancel()
-
-	order, replayed, err := h.processor.CreateOrder(ctx, userID, domain.ProductID(productID), in.Quantity, idem)
+	order, replayed, err := h.processor.CreateOrder(
+		r.Context(), userID, domain.ProductID(productID), in.Quantity, idem,
+	)
 	if err != nil {
 		switch {
 		case errors.Is(err, domain.ErrNotFound):
@@ -321,10 +302,7 @@ func (h *Handler) GetOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), h.requestTimeout)
-	defer cancel()
-
-	o, err := h.processor.FindOrder(ctx, userID, domain.OrderID(id))
+	o, err := h.processor.FindOrder(r.Context(), userID, domain.OrderID(id))
 	if err != nil {
 		// a foreign order takes the same path, the caller cannot tell it from a missing one
 		if errors.Is(err, domain.ErrNotFound) {
@@ -357,10 +335,7 @@ func (h *Handler) ListOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), h.requestTimeout)
-	defer cancel()
-
-	page, err := h.processor.FindOrders(ctx, userID, cursor, limit)
+	page, err := h.processor.FindOrders(r.Context(), userID, cursor, limit)
 	if err != nil {
 		h.respondServerError(w, err, "failed to find orders", slog.Any("error", err))
 		return

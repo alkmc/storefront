@@ -38,17 +38,26 @@ func TestServer_Reflection(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			s := NewServer(
-				ServerCfg{Reflection: tc.enabled},
+			s, err := NewServer(
+				ServerCfg{RequestTimeout: testRequestTimeout, Reflection: tc.enabled},
 				stubProcessor{},
 				auth.NewVerifier(testJWTSecret),
 				slog.New(slog.DiscardHandler),
 			)
+			if err != nil {
+				t.Fatalf("NewServer: %v", err)
+			}
 			_, got := s.newServer().GetServiceInfo()[reflectionService]
 			if got != tc.enabled {
 				t.Errorf("reflection service registered = %v, want %v", got, tc.enabled)
 			}
 		})
+	}
+}
+
+func TestNewServer_RequiresRequestTimeout(t *testing.T) {
+	if _, err := NewServer(ServerCfg{}, stubProcessor{}, nil, slog.New(slog.DiscardHandler)); err == nil {
+		t.Fatal("NewServer without RequestTimeout succeeded, want an error")
 	}
 }
 
@@ -64,7 +73,10 @@ func TestServer_RunCanceledBeforeServe(t *testing.T) {
 	for range cancelRaceRuns {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		srv := NewServer(cfg, stubProcessor{}, auth.NewVerifier(testJWTSecret), log)
+		srv, err := NewServer(cfg, stubProcessor{}, auth.NewVerifier(testJWTSecret), log)
+		if err != nil {
+			t.Fatalf("NewServer: %v", err)
+		}
 		if err := srv.Run(ctx); err != nil {
 			t.Fatalf("Run() = %v, want nil on shutdown", err)
 		}

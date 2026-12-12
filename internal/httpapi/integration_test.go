@@ -183,8 +183,10 @@ func setupIntegrationMux(t *testing.T) http.Handler {
 	pool := pgtest.MigratedPool(t)
 	l := slog.New(slog.DiscardHandler)
 	svc := service.NewService(store.NewPostgres(pool, time.Hour, l), nopCache{}, time.Second, l)
-	h := NewHandler(svc, 2*time.Second, l)
-	mw, err := NewMiddleware(MiddlewareCfg{MaxBodyBytes: testMaxBodyBytes, CompressMinBytes: 1024})
+	h := NewHandler(svc, l)
+	mw, err := NewMiddleware(MiddlewareCfg{
+		MaxBodyBytes: testMaxBodyBytes, CompressMinBytes: 1024, RequestTimeout: 2 * time.Second,
+	})
 	if err != nil {
 		t.Fatalf("failed to build middleware: %v", err)
 	}

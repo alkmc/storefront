@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -24,6 +25,7 @@ type (
 		CORSMaxAge         int
 		HSTSEnabled        bool
 		HSTSMaxAge         int
+		RequestTimeout     time.Duration
 	}
 	Middleware = func(http.Handler) http.Handler
 	// verifier checks a bearer token and returns the caller id.
@@ -49,6 +51,9 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 
 // NewMiddleware builds the standard middleware chain.
 func NewMiddleware(cfg MiddlewareCfg) (Middleware, error) {
+	if cfg.RequestTimeout <= 0 {
+		return nil, fmt.Errorf("request timeout must be positive, got %v", cfg.RequestTimeout)
+	}
 	compressMW, err := compression(cfg.CompressMinBytes)
 	if err != nil {
 		return nil, err
@@ -72,6 +77,7 @@ func NewMiddleware(cfg MiddlewareCfg) (Middleware, error) {
 			csrfMW,
 			bodyLimit(cfg.MaxBodyBytes),
 			compressMW,
+			requestTimeout(cfg.RequestTimeout),
 		)
 	}, nil
 }
@@ -200,6 +206,17 @@ func compression(minBytes int) (Middleware, error) {
 	return func(next http.Handler) http.Handler {
 		return wrap(next)
 	}, nil
+}
+
+// requestTimeout fires before WriteTimeout so the handler can still send its 503.
+func requestTimeout(d time.Duration) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), d)
+			defer cancel()
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
 }
 
 // Auth rejects requests without a valid bearer token and puts the caller id in the context.

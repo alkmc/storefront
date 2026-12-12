@@ -13,7 +13,7 @@ import (
 // closeTimeout bounds the TERMINATE handshake of the hijacked connection.
 const closeTimeout = time.Second
 
-// Listener owns a dedicated LISTEN connection, single goroutine use only.
+// Listener owns a dedicated LISTEN connection.
 type Listener struct {
 	pool    *pgxpool.Pool
 	channel string

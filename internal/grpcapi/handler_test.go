@@ -531,10 +531,13 @@ func newTestConn(t *testing.T, p processor) (*grpc.ClientConn, *grpc.Server) {
 	t.Helper()
 	const maxRequestBytes = 1 << 20 // 1 MiB
 
-	s := NewServer(
+	s, err := NewServer(
 		ServerCfg{RequestTimeout: testRequestTimeout, MaxRequestBytes: maxRequestBytes},
 		p, auth.NewVerifier(testJWTSecret), slog.New(slog.DiscardHandler),
 	)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
 	lis := bufconn.Listen(maxRequestBytes)
 	srv := s.newServer()
 	go func() {

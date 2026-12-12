@@ -133,7 +133,7 @@ func serve(
 		logger,
 	)
 
-	grpcSrv := grpcapi.NewServer(
+	grpcSrv, err := grpcapi.NewServer(
 		grpcapi.ServerCfg{
 			Addr:            cfg.GRPC.Address(),
 			RequestTimeout:  cfg.RequestTimeout,
@@ -143,6 +143,9 @@ func serve(
 		},
 		svc, verifier, logger,
 	)
+	if err != nil {
+		return fmt.Errorf("create grpc server: %w", err)
+	}
 
 	eg, ctx := errgroup.WithContext(ctx)
 	eg.Go(func() error { return apiSrv.Run(ctx) })
@@ -163,12 +166,13 @@ func newAPIServer(
 		CORSMaxAge:         cfg.HTTP.CORSMaxAge,
 		HSTSEnabled:        cfg.HTTP.HSTSEnabled,
 		HSTSMaxAge:         cfg.HTTP.HSTSMaxAge,
+		RequestTimeout:     cfg.RequestTimeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create http middleware: %w", err)
 	}
 
-	h := httpapi.NewHandler(svc, cfg.RequestTimeout, l)
+	h := httpapi.NewHandler(svc, l)
 	return httpapi.NewPublicServer(
 		mw(httpapi.NewMux(h, httpapi.Auth(v))),
 		httpapi.ServerCfg{

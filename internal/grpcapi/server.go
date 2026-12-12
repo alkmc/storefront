@@ -37,8 +37,11 @@ type (
 )
 
 // NewServer configures a gRPC server for svc.
-func NewServer(cfg ServerCfg, svc processor, v verifier, log *slog.Logger) *Server {
-	return new(Server{cfg: cfg, svc: svc, log: log, ver: v})
+func NewServer(cfg ServerCfg, svc processor, v verifier, log *slog.Logger) (*Server, error) {
+	if cfg.RequestTimeout <= 0 {
+		return nil, fmt.Errorf("request timeout must be positive, got %v", cfg.RequestTimeout)
+	}
+	return new(Server{cfg: cfg, svc: svc, log: log, ver: v}), nil
 }
 
 // Run serves until ctx is canceled, then stops gracefully.
