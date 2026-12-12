@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 )
@@ -49,11 +50,15 @@ type messageResponse struct {
 
 // respond replies with the payload and HTTP code.
 func respond(w http.ResponseWriter, httpCode int, payload any) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		slog.Default().Error("encode response failed", slog.Any("error", err))
+		respondError(w, http.StatusInternalServerError, msgEncodeFailed)
+		return
+	}
 	w.Header().Set("Content-Type", MediaTypeJSON)
 	w.WriteHeader(httpCode)
-	if err := json.MarshalWrite(w, payload); err != nil {
-		http.Error(w, msgEncodeFailed, http.StatusInternalServerError)
-	}
+	_, _ = w.Write(body)
 }
 
 // respondError replies with an error message and HTTP code.

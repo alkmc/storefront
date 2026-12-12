@@ -77,6 +77,11 @@ linters:
       - comments
       - std-error-handling
     rules:
+      # respond writes JSON under nosniff, so echoed input can't render as HTML
+      - path: internal/httpapi/codec\.go$
+        text: G705
+        linters:
+          - gosec
       - path: internal/outbox/relay_test.go
         source: runRelay\(
         linters:

@@ -56,6 +56,20 @@ func TestPostgres_Save(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "stock at the domain limit - fits the column",
+			product: domain.Product{
+				ID: domain.ProductID(uuid.NewV7()), Name: "Bike", Price: testMoney(500), Stock: domain.MaxStock,
+			},
+			wantErr: false,
+		},
+		{
+			name: "stock over the domain limit - exceeds the column",
+			product: domain.Product{
+				ID: domain.ProductID(uuid.NewV7()), Name: "Bike", Price: testMoney(500), Stock: domain.MaxStock + 1,
+			},
+			wantErr: true,
+		},
+		{
 			name: "invalid currency - fails check constraint",
 			product: domain.Product{
 				ID:    domain.ProductID(uuid.NewV7()),
