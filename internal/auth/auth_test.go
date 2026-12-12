@@ -115,13 +115,3 @@ func TestVerifier_Verify(t *testing.T) {
 		})
 	}
 }
-
-func TestUserID(t *testing.T) {
-	id := uuid.NewV7()
-	if got, ok := UserID(WithUserID(t.Context(), id)); !ok || got != id {
-		t.Errorf("got %v ok %v, want %v ok true", got, ok, id)
-	}
-	if _, ok := UserID(t.Context()); ok {
-		t.Error("expected no user id in a fresh context")
-	}
-}

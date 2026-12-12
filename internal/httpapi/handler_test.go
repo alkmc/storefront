@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -36,7 +37,7 @@ func setupTest(t *testing.T) (http.Handler, *stubProcessor) {
 	return bodyLimit(testMaxBodyBytes)(NewMux(h, Auth(auth.NewVerifier(testJWTSecret)))), proc
 }
 
-func TestGetProductByID(t *testing.T) {
+func TestGetProduct(t *testing.T) {
 	mux, proc := setupTest(t)
 
 	tests := []struct {
@@ -108,7 +109,7 @@ func TestGetProductByID(t *testing.T) {
 	}
 }
 
-func TestGetProducts(t *testing.T) {
+func TestListProducts(t *testing.T) {
 	mux, proc := setupTest(t)
 
 	cursorID := uuid.NewV7()
@@ -345,60 +346,58 @@ func TestAddProduct(t *testing.T) {
 	}
 }
 
-func TestServiceUnavailable(t *testing.T) {
-	mux, proc := setupTest(t)
-	proc.findByID = func(_ context.Context, _ domain.ProductID) (domain.Product, error) {
-		return domain.Product{}, fmt.Errorf("query failed: %w", domain.ErrUnavailable)
+func TestServiceErrorMapping(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantMsg    string
+	}{
+		{
+			name:       "unavailable",
+			err:        domain.ErrUnavailable,
+			wantStatus: http.StatusServiceUnavailable,
+			wantMsg:    msgUnavailable,
+		},
+		{
+			name:       "timed out",
+			err:        context.DeadlineExceeded,
+			wantStatus: http.StatusServiceUnavailable,
+			wantMsg:    msgTimedOut,
+		},
+		{
+			name:       "canceled",
+			err:        context.Canceled,
+			wantStatus: statusClientClosedRequest,
+			wantMsg:    msgCanceled,
+		},
+		{
+			name:       "unexpected error stays opaque",
+			err:        errors.New(`relation "products" does not exist`),
+			wantStatus: http.StatusInternalServerError,
+			wantMsg:    msgInternalError,
+		},
 	}
 
-	id := uuid.NewV7().String()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/products/"+id, nil)
-	resp := httptest.NewRecorder()
-	mux.ServeHTTP(resp, req)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mux, proc := setupTest(t)
+			proc.findByID = func(context.Context, domain.ProductID) (domain.Product, error) {
+				return domain.Product{}, fmt.Errorf("query failed: %w", tt.err)
+			}
 
-	if resp.Code != http.StatusServiceUnavailable {
-		t.Errorf("got status %d, want %d", resp.Code, http.StatusServiceUnavailable)
-	}
-	if e := decodeJSON[messageResponse](t, resp.Body); e.Message != msgUnavailable {
-		t.Errorf("got msg %q, want %q", e.Message, msgUnavailable)
-	}
-}
+			id := uuid.NewV7().String()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/products/"+id, nil)
+			resp := httptest.NewRecorder()
+			mux.ServeHTTP(resp, req)
 
-func TestRequestTimedOut(t *testing.T) {
-	mux, proc := setupTest(t)
-	proc.findByID = func(_ context.Context, _ domain.ProductID) (domain.Product, error) {
-		return domain.Product{}, fmt.Errorf("query failed: %w", context.DeadlineExceeded)
-	}
-
-	id := uuid.NewV7().String()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/products/"+id, nil)
-	resp := httptest.NewRecorder()
-	mux.ServeHTTP(resp, req)
-
-	if resp.Code != http.StatusServiceUnavailable {
-		t.Errorf("got status %d, want %d", resp.Code, http.StatusServiceUnavailable)
-	}
-	if e := decodeJSON[messageResponse](t, resp.Body); e.Message != msgTimedOut {
-		t.Errorf("got msg %q, want %q", e.Message, msgTimedOut)
-	}
-}
-
-func TestRequestCanceled(t *testing.T) {
-	mux, proc := setupTest(t)
-	proc.findByID = func(_ context.Context, _ domain.ProductID) (domain.Product, error) {
-		return domain.Product{}, fmt.Errorf("query failed: %w", context.Canceled)
-	}
-
-	id := uuid.NewV7().String()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/products/"+id, nil)
-	resp := httptest.NewRecorder()
-	mux.ServeHTTP(resp, req)
-
-	if resp.Code != statusClientClosedRequest {
-		t.Errorf("got status %d, want %d", resp.Code, statusClientClosedRequest)
-	}
-	if e := decodeJSON[messageResponse](t, resp.Body); e.Message != msgCanceled {
-		t.Errorf("got msg %q, want %q", e.Message, msgCanceled)
+			if resp.Code != tt.wantStatus {
+				t.Errorf("got status %d, want %d", resp.Code, tt.wantStatus)
+			}
+			if e := decodeJSON[messageResponse](t, resp.Body); e.Message != tt.wantMsg {
+				t.Errorf("got msg %q, want %q", e.Message, tt.wantMsg)
+			}
+		})
 	}
 }
 
@@ -477,7 +476,7 @@ func TestRouting(t *testing.T) {
 	}
 }
 
-func TestAddProductBodyTooLarge(t *testing.T) {
+func TestAddProduct_BodyTooLarge(t *testing.T) {
 	const limit = 16 // bytes
 	h := NewHandler(new(stubProcessor{}), 2*time.Second, slog.New(slog.DiscardHandler))
 	mux := bodyLimit(limit)(NewMux(h, Auth(auth.NewVerifier(testJWTSecret))))
@@ -496,7 +495,7 @@ func TestAddProductBodyTooLarge(t *testing.T) {
 	}
 }
 
-func TestAddProductBodyReadFailure(t *testing.T) {
+func TestAddProduct_IncompleteBody(t *testing.T) {
 	mux, _ := setupTest(t)
 
 	tests := []struct {
@@ -572,6 +571,16 @@ func TestDeleteProduct(t *testing.T) {
 			expectedStatus: http.StatusOK,
 			expectedMsg:    "product deleted",
 		},
+		{
+			name: "product in use",
+			id:   uuid.NewV7().String(),
+			setupMock: func() {
+				proc.delete = func(_ context.Context, _ domain.ProductID) error {
+					return domain.ErrProductInUse
+				}
+			},
+			expectedStatus: http.StatusConflict,
+		},
 	}
 
 	for _, tt := range tests {
@@ -629,6 +638,17 @@ func TestUpdateProduct(t *testing.T) {
 			},
 			setupMock:      func() {},
 			expectedStatus: http.StatusBadRequest,
+		},
+		{
+			name: "not existing",
+			id:   uuid.NewV7().String(),
+			body: updateInput{Name: "Updated", Price: testMoneyInput(9990)},
+			setupMock: func() {
+				proc.update = func(_ context.Context, _ domain.Product) (domain.Product, error) {
+					return domain.Product{}, domain.ErrNotFound
+				}
+			},
+			expectedStatus: http.StatusNotFound,
 		},
 	}
 

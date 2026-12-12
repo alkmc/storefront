@@ -176,25 +176,6 @@ func TestIntegration_DeleteBlockedByOrders(t *testing.T) {
 	}
 }
 
-func TestIntegration_PurchaseRequiresToken(t *testing.T) {
-	mux := setupIntegrationMux(t)
-	productID := createProduct(t, mux, 5, 100)
-
-	req := httptest.NewRequestWithContext(
-		t.Context(), http.MethodPost, "/v1/orders",
-		strings.NewReader(fmt.Sprintf(`{"productId":%q,"quantity":1}`, productID.String())),
-	)
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("got %d, want %d", rec.Code, http.StatusUnauthorized)
-	}
-	if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
-		t.Errorf("got WWW-Authenticate %q, want %q", got, "Bearer")
-	}
-}
-
 // setupIntegrationMux boots PG in a container and wires the real service into the real mux.
 func setupIntegrationMux(t *testing.T) http.Handler {
 	t.Helper()

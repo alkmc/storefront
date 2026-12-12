@@ -8,9 +8,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"sync"
-	"sync/atomic"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/alkmc/storefront/internal/domain"
@@ -105,7 +104,7 @@ func TestOutbox_WritesEmitEventsInTx(t *testing.T) {
 	}
 }
 
-func TestOutbox_DrainBatchPublishesAndDeletes(t *testing.T) {
+func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
 	repo := setupTestContainerDB(t)
 	ctx := t.Context()
 
@@ -178,8 +177,8 @@ func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
 	}
 }
 
-// TestOutbox_DrainBatchFinalizesAfterCancel stops the relay after the first publish, like a shutdown.
-func TestOutbox_DrainBatchFinalizesAfterCancel(t *testing.T) {
+// TestOutbox_DrainFinalizesAfterCancel stops the relay after the first publish, like a shutdown.
+func TestOutbox_DrainFinalizesAfterCancel(t *testing.T) {
 	repo := setupTestContainerDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -270,48 +269,24 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 	}
 }
 
-func TestOutbox_ConcurrentRelaysPublishExactlyOnce(t *testing.T) {
+// TestOutbox_DrainSkipsLockedRows drains beside an open claim, with a deadline so a lock wait fails.
+func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
 	repo := setupTestContainerDB(t)
-	ctx := t.Context()
+	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated)
+	held := holdClaim(t, repo)
 
-	const (
-		total     = 60
-		batchSize = 25
-	)
-	types := make([]string, total)
-	for i := range types {
-		types[i] = event.TypeCreated
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var published uuid.UUID
+	n, _, err := repo.DrainBatch(ctx, 1, 3, func(_ context.Context, r event.Record) error {
+		published = r.MessageID
+		return nil
+	})
+	if err != nil || n != 1 {
+		t.Fatalf("drain beside a held claim: got n=%d err=%v, want 1 <nil>", n, err)
 	}
-	seedOutboxRows(t, repo, types...)
-
-	var (
-		wg    sync.WaitGroup
-		calls atomic.Int64
-	)
-	for range 2 {
-		wg.Go(func() {
-			for {
-				n, _, err := repo.DrainBatch(ctx, batchSize, 3, func(context.Context, event.Record) error {
-					calls.Add(1)
-					return nil
-				})
-				if err != nil {
-					t.Errorf("drain: %v", err)
-					return
-				}
-				if n == 0 {
-					return
-				}
-			}
-		})
-	}
-	wg.Wait()
-
-	if got := calls.Load(); got != total {
-		t.Errorf("got %d publishes, want exactly %d", got, total)
-	}
-	if rows := outboxState(t, repo); len(rows) != 0 {
-		t.Errorf("outbox not empty: %d rows left", len(rows))
+	if published == held {
+		t.Errorf("published %v, which another relay holds", held)
 	}
 }
 
@@ -382,4 +357,20 @@ func makeOutboxDue(t *testing.T, repo *Postgres) {
 	); err != nil {
 		t.Fatalf("reset next_attempt_at: %v", err)
 	}
+}
+
+// holdClaim claims one row the way a relay does and keeps its tx open until the test ends.
+func holdClaim(t *testing.T, repo *Postgres) uuid.UUID {
+	t.Helper()
+	tx, err := repo.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
+
+	rows, err := claimOutbox(t.Context(), tx, 1)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("hold claim: got %d rows err=%v, want 1 <nil>", len(rows), err)
+	}
+	return rows[0].record.MessageID
 }

@@ -15,271 +15,42 @@ import (
 	"github.com/alkmc/storefront/internal/domain"
 )
 
-func TestService_Create(t *testing.T) {
-	ctx := t.Context()
+const testLoadTimeout = time.Second
 
-	tests := []struct {
-		name     string
-		product  domain.Product
-		spySetup func(*SpyStore)
-		wantErr  bool
-	}{
-		{
-			name:    "success",
-			product: domain.Product{Name: "Test", Price: testMoney(1000)},
-			spySetup: func(s *SpyStore) {
-				s.SaveFn = func(_ context.Context, p domain.Product) (domain.Product, error) {
-					return p, nil
-				}
+var (
+	testPrice  = domain.Money{MinorAmount: 100, Currency: domain.CurrencyPLN}
+	testLogger = slog.New(slog.DiscardHandler)
+)
+
+func TestService_FindByID_CoalescesMisses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var storeCalls atomic.Int32
+		release := make(chan struct{})
+		svc := newTestService(&SpyStore{
+			FindByIDFn: func(context.Context, domain.ProductID) (domain.Product, error) {
+				storeCalls.Add(1)
+				<-release
+				return domain.Product{}, nil
 			},
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			spyStore := new(SpyStore{})
-			tt.spySetup(spyStore)
-			svc := newTestService(spyStore)
-
-			res, err := svc.Create(ctx, tt.product)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("expected error")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if res.Name != tt.product.Name {
-				t.Errorf("got %v, want %v", res.Name, tt.product.Name)
-			}
 		})
-	}
-}
 
-func TestService_FindByID(t *testing.T) {
-	ctx := t.Context()
-	id := uuid.NewV7()
-
-	tests := []struct {
-		name     string
-		id       uuid.UUID
-		spySetup func(*SpyStore)
-		wantErr  bool
-	}{
-		{
-			name: "success",
-			id:   id,
-			spySetup: func(s *SpyStore) {
-				s.FindByIDFn = func(_ context.Context, id domain.ProductID) (domain.Product, error) {
-					return domain.Product{ID: id, Name: "Test"}, nil
-				}
-			},
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			spyStore := new(SpyStore{})
-			tt.spySetup(spyStore)
-			svc := newTestService(spyStore)
-
-			res, err := svc.FindByID(ctx, domain.ProductID(tt.id))
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("expected error")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if res.ID != domain.ProductID(tt.id) {
-				t.Errorf("got %v, want %v", res.ID, tt.id)
-			}
-		})
-	}
-}
-
-func TestService_FindByID_CoalescesConcurrentMisses(t *testing.T) {
-	tests := []struct {
-		name          string
-		callers       int
-		wantStoreHits int32
-	}{
-		{
-			name:          "all concurrent callers share one store load",
-			callers:       100,
-			wantStoreHits: 1,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				id := domain.ProductID(uuid.NewV7())
-
-				var storeCalls atomic.Int32
-				release := make(chan struct{})
-				spyStore := &SpyStore{
-					FindByIDFn: func(_ context.Context, id domain.ProductID) (domain.Product, error) {
-						storeCalls.Add(1)
-						<-release
-						return domain.Product{ID: id, Price: testMoney(100)}, nil
-					},
-				}
-				svc := newTestService(spyStore)
-
-				var wg sync.WaitGroup
-				for range tt.callers {
-					wg.Go(func() {
-						if _, err := svc.FindByID(t.Context(), id); err != nil {
-							t.Errorf("unexpected error: %v", err)
-						}
-					})
-				}
-				synctest.Wait()
-				close(release)
-				wg.Wait()
-
-				if got := storeCalls.Load(); got != tt.wantStoreHits {
-					t.Errorf("got %d store calls, want %d", got, tt.wantStoreHits)
+		id := domain.ProductID(uuid.NewV7())
+		var wg sync.WaitGroup
+		for range 100 {
+			wg.Go(func() {
+				if _, err := svc.FindByID(t.Context(), id); err != nil {
+					t.Errorf("unexpected error: %v", err)
 				}
 			})
-		})
-	}
-}
+		}
+		synctest.Wait()
+		close(release)
+		wg.Wait()
 
-func TestService_FindAll(t *testing.T) {
-	ctx := t.Context()
-
-	tests := []struct {
-		name     string
-		spySetup func(*SpyStore)
-		wantLen  int
-		wantErr  bool
-	}{
-		{
-			name: "success",
-			spySetup: func(s *SpyStore) {
-				s.FindAllFn = func(_ context.Context, _ domain.Cursor, _ int) (domain.ProductPage, error) {
-					return domain.ProductPage{Items: []domain.Product{
-						{Name: "P1", Price: testMoney(100)}, {Name: "P2", Price: testMoney(200)},
-					}}, nil
-				}
-			},
-			wantLen: 2,
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			spyStore := new(SpyStore{})
-			tt.spySetup(spyStore)
-			svc := newTestService(spyStore)
-
-			page, err := svc.FindAll(ctx, domain.Cursor{}, 50)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("expected error")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if len(page.Items) != tt.wantLen {
-				t.Errorf("got length %d, want %d", len(page.Items), tt.wantLen)
-			}
-		})
-	}
-}
-
-func TestService_Update(t *testing.T) {
-	ctx := t.Context()
-
-	tests := []struct {
-		name     string
-		product  domain.Product
-		spySetup func(*SpyStore)
-		wantErr  bool
-	}{
-		{
-			name:    "success",
-			product: domain.Product{Name: "Update", Price: testMoney(1000)},
-			spySetup: func(s *SpyStore) {
-				s.UpdateFn = func(_ context.Context, p domain.Product) (domain.Product, error) {
-					return p, nil
-				}
-			},
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			spyStore := new(SpyStore{})
-			tt.spySetup(spyStore)
-			svc := newTestService(spyStore)
-
-			_, err := svc.Update(ctx, tt.product)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("expected error")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-		})
-	}
-}
-
-func TestService_Delete(t *testing.T) {
-	ctx := t.Context()
-	id := uuid.NewV7()
-
-	tests := []struct {
-		name     string
-		id       uuid.UUID
-		spySetup func(*SpyStore)
-		wantErr  bool
-	}{
-		{
-			name: "success",
-			id:   id,
-			spySetup: func(s *SpyStore) {
-				s.DeleteFn = func(_ context.Context, _ domain.ProductID) error {
-					return nil
-				}
-			},
-			wantErr: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			spyStore := new(SpyStore{})
-			tt.spySetup(spyStore)
-			svc := newTestService(spyStore)
-
-			err := svc.Delete(ctx, domain.ProductID(tt.id))
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("expected error")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-		})
-	}
+		if got := storeCalls.Load(); got != 1 {
+			t.Errorf("got %d store calls, want 1", got)
+		}
+	})
 }
 
 func TestService_CreateOrder(t *testing.T) {
@@ -310,14 +81,6 @@ func TestService_CreateOrder(t *testing.T) {
 	}
 }
 
-func newTestService(s storer) *Service {
-	return NewService(s, stubCache{}, time.Second, slog.New(slog.DiscardHandler))
-}
-
-func testMoney(amount int64) domain.Money {
-	return domain.Money{MinorAmount: amount, Currency: domain.CurrencyPLN}
-}
-
 func TestService_WritersOnlyInvalidate(t *testing.T) {
 	id := uuid.NewV7()
 
@@ -328,7 +91,7 @@ func TestService_WritersOnlyInvalidate(t *testing.T) {
 		{
 			name: "update",
 			call: func(s *Service) error {
-				_, err := s.Update(t.Context(), domain.Product{ID: domain.ProductID(id), Price: testMoney(100)})
+				_, err := s.Update(t.Context(), domain.Product{ID: domain.ProductID(id), Price: testPrice})
 				return err
 			},
 		},
@@ -348,7 +111,7 @@ func TestService_WritersOnlyInvalidate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			spyCache := &SpyCache{}
-			svc := NewService(&SpyStore{}, spyCache, time.Second, slog.New(slog.DiscardHandler))
+			svc := NewService(&SpyStore{}, spyCache, testLoadTimeout, testLogger)
 
 			if err := tt.call(svc); err != nil {
 				t.Fatalf("%s: %v", tt.name, err)
@@ -367,15 +130,19 @@ func TestService_WritersOnlyInvalidate(t *testing.T) {
 	}
 }
 
-func TestService_CreateLeavesCacheAlone(t *testing.T) {
+func TestService_Create(t *testing.T) {
 	spyCache := &SpyCache{}
 	spyStore := &SpyStore{
 		SaveFn: func(_ context.Context, p domain.Product) (domain.Product, error) { return p, nil },
 	}
-	svc := NewService(spyStore, spyCache, time.Second, slog.New(slog.DiscardHandler))
+	svc := NewService(spyStore, spyCache, testLoadTimeout, testLogger)
 
-	if _, err := svc.Create(t.Context(), domain.Product{Name: "New", Price: testMoney(100)}); err != nil {
+	created, err := svc.Create(t.Context(), domain.Product{Name: "New", Price: testPrice})
+	if err != nil {
 		t.Fatalf("Create: %v", err)
+	}
+	if uuid.UUID(created.ID) == uuid.Nil() {
+		t.Error("product id not generated")
 	}
 	if spyCache.Sets+spyCache.SetMissings+spyCache.Invalidates != 0 {
 		t.Errorf("Create touched the cache: Set=%d SetMissing=%d Invalidate=%d",
@@ -383,9 +150,11 @@ func TestService_CreateLeavesCacheAlone(t *testing.T) {
 	}
 }
 
-func TestService_FindByID_CachePaths(t *testing.T) {
+func TestService_FindByID(t *testing.T) {
 	id := uuid.NewV7()
-	found := domain.Product{ID: domain.ProductID(id), Name: "Cached", Price: testMoney(100)}
+	found := domain.Product{ID: domain.ProductID(id), Name: "Cached", Price: testPrice}
+	loaded := domain.Product{ID: domain.ProductID(id), Name: "Loaded", Price: testPrice}
+	token := cache.Entry{Product: domain.Product{Name: "fence token"}}
 
 	tests := []struct {
 		name           string
@@ -396,13 +165,15 @@ func TestService_FindByID_CachePaths(t *testing.T) {
 		wantSets       int
 		wantMissings   int
 		wantErr        error
+		wantProduct    domain.Product
 	}{
 		{
 			name: "known present, store untouched",
 			getFn: func(context.Context, string) (cache.Entry, error) {
 				return cache.Entry{Product: found, Hit: true, Found: true}, nil
 			},
-			wantGets: 1,
+			wantGets:    1,
+			wantProduct: found,
 		},
 		{
 			name: "known absent, store untouched",
@@ -414,14 +185,15 @@ func TestService_FindByID_CachePaths(t *testing.T) {
 		},
 		{
 			name:           "miss populates",
-			getFn:          func(context.Context, string) (cache.Entry, error) { return cache.Entry{}, nil },
+			getFn:          func(context.Context, string) (cache.Entry, error) { return token, nil },
 			wantGets:       2,
 			wantStoreCalls: 1,
 			wantSets:       1,
+			wantProduct:    loaded,
 		},
 		{
 			name:           "store says missing, the absence is cached",
-			getFn:          func(context.Context, string) (cache.Entry, error) { return cache.Entry{}, nil },
+			getFn:          func(context.Context, string) (cache.Entry, error) { return token, nil },
 			findErr:        domain.ErrNotFound,
 			wantGets:       2,
 			wantStoreCalls: 1,
@@ -435,6 +207,7 @@ func TestService_FindByID_CachePaths(t *testing.T) {
 			},
 			wantGets:       1,
 			wantStoreCalls: 1,
+			wantProduct:    loaded,
 		},
 		{
 			name:           "store fails, nothing populated",
@@ -451,19 +224,22 @@ func TestService_FindByID_CachePaths(t *testing.T) {
 			var storeCalls atomic.Int32
 			spyCache := &SpyCache{GetFn: tt.getFn}
 			spyStore := &SpyStore{
-				FindByIDFn: func(_ context.Context, id domain.ProductID) (domain.Product, error) {
+				FindByIDFn: func(context.Context, domain.ProductID) (domain.Product, error) {
 					storeCalls.Add(1)
 					if tt.findErr != nil {
 						return domain.Product{}, tt.findErr
 					}
-					return domain.Product{ID: id, Price: testMoney(100)}, nil
+					return loaded, nil
 				},
 			}
-			svc := NewService(spyStore, spyCache, time.Second, slog.New(slog.DiscardHandler))
+			svc := NewService(spyStore, spyCache, testLoadTimeout, testLogger)
 
-			_, err := svc.FindByID(t.Context(), domain.ProductID(id))
+			got, err := svc.FindByID(t.Context(), domain.ProductID(id))
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("FindByID error = %v, want %v", err, tt.wantErr)
+			}
+			if got != tt.wantProduct {
+				t.Errorf("FindByID = %+v, want %+v", got, tt.wantProduct)
 			}
 			if got := storeCalls.Load(); got != tt.wantStoreCalls {
 				t.Errorf("store calls = %d, want %d", got, tt.wantStoreCalls)
@@ -477,6 +253,11 @@ func TestService_FindByID_CachePaths(t *testing.T) {
 			if spyCache.SetMissings != tt.wantMissings {
 				t.Errorf("SetMissings = %d, want %d", spyCache.SetMissings, tt.wantMissings)
 			}
+			for _, prev := range spyCache.FillPrevs {
+				if prev.Product != token.Product {
+					t.Errorf("fill fenced on %+v, want the entry Get returned", prev.Product)
+				}
+			}
 		})
 	}
 }
@@ -486,7 +267,7 @@ func TestService_InvalidateSurvivesCanceledRequest(t *testing.T) {
 	cancel()
 
 	spyCache := &SpyCache{}
-	svc := NewService(&SpyStore{}, spyCache, time.Second, slog.New(slog.DiscardHandler))
+	svc := NewService(&SpyStore{}, spyCache, testLoadTimeout, testLogger)
 
 	if err := svc.Delete(ctx, domain.ProductID(uuid.NewV7())); err != nil {
 		t.Fatalf("Delete: %v", err)
@@ -500,7 +281,7 @@ func TestService_InvalidateSurvivesCanceledRequest(t *testing.T) {
 	}
 }
 
-func TestService_FindByID_FlightHonoursCachedAbsence(t *testing.T) {
+func TestService_FindByID_LoadHonorsCachedAbsence(t *testing.T) {
 	var gets atomic.Int32
 	spyCache := &SpyCache{
 		GetFn: func(context.Context, string) (cache.Entry, error) {
@@ -517,7 +298,7 @@ func TestService_FindByID_FlightHonoursCachedAbsence(t *testing.T) {
 			return domain.Product{ID: id}, nil
 		},
 	}
-	svc := NewService(spyStore, spyCache, time.Second, slog.New(slog.DiscardHandler))
+	svc := NewService(spyStore, spyCache, testLoadTimeout, testLogger)
 
 	_, err := svc.FindByID(t.Context(), domain.ProductID(uuid.NewV7()))
 	if !errors.Is(err, domain.ErrNotFound) {
@@ -526,4 +307,31 @@ func TestService_FindByID_FlightHonoursCachedAbsence(t *testing.T) {
 	if got := storeCalls.Load(); got != 0 {
 		t.Errorf("store called %d times, the cache already had the answer", got)
 	}
+}
+
+// TestService_FindByID_LoadOutlivesCaller proves a load ignores the caller's cancel but not loadTimeout.
+func TestService_FindByID_LoadOutlivesCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		svc := newTestService(&SpyStore{
+			FindByIDFn: func(ctx context.Context, _ domain.ProductID) (domain.Product, error) {
+				<-ctx.Done()
+				return domain.Product{}, ctx.Err()
+			},
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		start := time.Now()
+		_, err := svc.FindByID(ctx, domain.ProductID(uuid.NewV7()))
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("FindByID error = %v, want %v", err, context.DeadlineExceeded)
+		}
+		if got := time.Since(start); got != testLoadTimeout {
+			t.Errorf("load took %v, want %v", got, testLoadTimeout)
+		}
+	})
+}
+
+func newTestService(s storer) *Service {
+	return NewService(s, stubCache{}, testLoadTimeout, testLogger)
 }

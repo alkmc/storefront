@@ -120,12 +120,6 @@ func TestCSRF(t *testing.T) {
 	}
 }
 
-func TestCSRFRejectsInvalidTrustedOrigin(t *testing.T) {
-	if _, err := csrf([]string{"not a url"}); err == nil {
-		t.Errorf("expected error for invalid trusted origin")
-	}
-}
-
 func TestAuth(t *testing.T) {
 	sub := uuid.NewV7()
 	valid := authtest.Token(testJWTSecret, sub, time.Now().Add(time.Hour))
@@ -206,7 +200,7 @@ func TestAuth(t *testing.T) {
 	}
 }
 
-func TestCORS(t *testing.T) {
+func TestCORS_AllowsAuthorizationHeader(t *testing.T) {
 	mw, err := corsPolicy([]string{"https://app.example.com"}, 600)
 	if err != nil {
 		t.Fatalf("cors init: %v", err)

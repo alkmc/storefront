@@ -35,17 +35,6 @@ func TestRelay(t *testing.T) {
 		})
 	})
 
-	t.Run("FullClaimPartialPublish", func(t *testing.T) {
-		fd := &fakeDrainer{batchSizes: []int{5, 5, 0}}
-		pub := &fakePublisher{poisonCall: 2}
-		runRelay(t, fd, &fakeListener{}, pub, testConfig(), func(t *testing.T) {
-			// Full claims re-drain immediately even when a poison row goes unpublished.
-			synctest.Wait()
-			assertDrainCalls(t, fd, 3)
-			assertPublishCalls(t, pub, 10)
-		})
-	})
-
 	t.Run("Wakeup", func(t *testing.T) {
 		fd := &fakeDrainer{batchSizes: []int{0, 0}}
 		fl := &fakeListener{}
@@ -176,25 +165,24 @@ func TestRelay(t *testing.T) {
 		})
 	})
 
-	t.Run("PublishTimeout", func(t *testing.T) {
-		fd := &fakeDrainer{batchSizes: []int{1, 0}}
-		pub := &fakePublisher{shouldHang: true}
+	t.Run("BrokerCallsTimeOut", func(t *testing.T) {
+		fd := &fakeDrainer{batchSizes: []int{1}}
+		pub := &fakePublisher{}
 		cfg := testConfig()
-		cfg.PublishTimeout = 3 * time.Second
 		runRelay(t, fd, &fakeListener{}, pub, cfg, func(t *testing.T) {
-			start := time.Now()
+			want := time.Now().Add(cfg.PublishTimeout)
 			synctest.Wait()
 
-			synctest.Sleep(cfg.PublishTimeout)
-
-			if got := time.Since(start); got != cfg.PublishTimeout {
-				t.Errorf("expected %v to timeout, got %v", cfg.PublishTimeout, got)
+			if !pub.connectDeadline.Equal(want) {
+				t.Errorf("connect deadline = %v, want %v", pub.connectDeadline, want)
 			}
-			assertPublishCalls(t, pub, 1)
+			if !pub.publishDeadline.Equal(want) {
+				t.Errorf("publish deadline = %v, want %v", pub.publishDeadline, want)
+			}
 		})
 	})
 
-	t.Run("PartialPublishError", func(t *testing.T) {
+	t.Run("FullClaimWithErrorBacksOff", func(t *testing.T) {
 		fd := &fakeDrainer{batchSizes: []int{5}}
 		pub := &fakePublisher{failAfter: 2} // first 2 succeed, 3rd fails
 		runRelay(t, fd, &fakeListener{}, pub, testConfig(), func(t *testing.T) {

@@ -3,7 +3,6 @@ package grpcapi
 import (
 	"bytes"
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -37,29 +36,6 @@ func TestLoggingRecordsMethodAndCode(t *testing.T) {
 		if got := buf.String(); !strings.Contains(got, want) {
 			t.Errorf("log missing %q: %s", want, got)
 		}
-	}
-}
-
-func TestRecoveryTurnsPanicIntoInternal(t *testing.T) {
-	interceptor := recovery(slog.New(slog.DiscardHandler))
-	_, err := interceptor(t.Context(), nil, &grpc.UnaryServerInfo{FullMethod: "/test/Panic"},
-		func(context.Context, any) (any, error) { panic("boom") })
-
-	if status.Code(err) != codes.Internal {
-		t.Fatalf("code = %v, want Internal", status.Code(err))
-	}
-}
-
-func TestTimeoutCancelsSlowHandler(t *testing.T) {
-	interceptor := timeout(time.Millisecond)
-	_, err := interceptor(t.Context(), nil, &grpc.UnaryServerInfo{},
-		func(ctx context.Context, _ any) (any, error) {
-			<-ctx.Done()
-			return nil, ctx.Err()
-		})
-
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want DeadlineExceeded", err)
 	}
 }
 

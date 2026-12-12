@@ -20,7 +20,7 @@ type fakePurger struct {
 func (f *fakePurger) PurgeIdempotencyKeys(context.Context) (int64, error) {
 	f.calls.Add(1)
 	if f.failing {
-		return 0, errors.New("purge boom")
+		return 0, errors.New("purge failed")
 	}
 	return 0, nil
 }

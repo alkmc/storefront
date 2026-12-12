@@ -167,7 +167,7 @@ func TestPostgres_CreateOrder_IdempotentUnderConcurrency(t *testing.T) {
 	}
 }
 
-func TestPostgres_CreateOrder_ConcurrentReclaim(t *testing.T) {
+func TestPostgres_CreateOrder_ExpiredKeyReexecutesOnce(t *testing.T) {
 	repo := setupTestContainerDB(t)
 	ctx := t.Context()
 

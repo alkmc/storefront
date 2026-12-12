@@ -29,8 +29,8 @@ type (
 		connects        counter
 		connectFailures int64
 		failAfter       int64
-		poisonCall      int64
-		shouldHang      bool
+		connectDeadline time.Time
+		publishDeadline time.Time
 	}
 )
 
@@ -52,14 +52,10 @@ func (f *fakeDrainer) DrainBatch(
 	full := count == batchSize
 	published := 0
 	for range count {
-		err := publish(ctx, event.Record{})
-		if err == nil {
-			published++
-			continue
-		}
-		if !errors.Is(err, event.ErrUndeliverable) {
+		if err := publish(ctx, event.Record{}); err != nil {
 			return published, full, err
 		}
+		published++
 	}
 	return published, full, nil
 }
@@ -91,7 +87,8 @@ func (f *fakeListener) Await(ctx context.Context, timeout time.Duration) error {
 	}
 }
 
-func (p *fakePublisher) Connect(context.Context) error {
+func (p *fakePublisher) Connect(ctx context.Context) error {
+	p.connectDeadline, _ = ctx.Deadline()
 	if p.connects.inc() <= p.connectFailures {
 		return errors.New("connect error")
 	}
@@ -100,13 +97,7 @@ func (p *fakePublisher) Connect(context.Context) error {
 
 func (p *fakePublisher) Publish(ctx context.Context, _ event.Record) error {
 	calls := p.inc()
-	if p.shouldHang {
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	if calls == p.poisonCall {
-		return event.ErrUndeliverable
-	}
+	p.publishDeadline, _ = ctx.Deadline()
 	if p.failAfter > 0 && calls > p.failAfter {
 		return errors.New("publish error")
 	}

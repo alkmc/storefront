@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestServeClosesConnectionsAfterShutdownTimeout(t *testing.T) {
+func TestServer_ShutdownTimeoutClosesConnections(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(t.Context())

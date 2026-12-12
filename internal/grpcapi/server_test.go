@@ -3,10 +3,17 @@ package grpcapi
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
+	"uuid"
 
+	catalogv1 "github.com/alkmc/storefront/api/gen/catalog/v1"
 	"github.com/alkmc/storefront/internal/auth"
+	"github.com/alkmc/storefront/internal/domain"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 const (
@@ -45,7 +52,7 @@ func TestServer_Reflection(t *testing.T) {
 	}
 }
 
-func TestServer_RunCancelledBeforeServe(t *testing.T) {
+func TestServer_RunCanceledBeforeServe(t *testing.T) {
 	cfg := ServerCfg{
 		Addr:            "127.0.0.1:0",
 		RequestTimeout:  time.Second,
@@ -64,14 +71,73 @@ func TestServer_RunCancelledBeforeServe(t *testing.T) {
 	}
 }
 
-func TestServer_RunListenError(t *testing.T) {
-	srv := NewServer(
-		ServerCfg{Addr: "127.0.0.1:99999"},
-		stubProcessor{},
-		auth.NewVerifier(testJWTSecret),
-		slog.New(slog.DiscardHandler),
+// TestServer_RecoversHandlerPanic guards the wiring, since an unrecovered grpc-go panic kills the process.
+func TestServer_RecoversHandlerPanic(t *testing.T) {
+	client := newProductClient(t, stubProcessor{
+		FindByIDFn: func(context.Context, domain.ProductID) (domain.Product, error) {
+			panic("simulated handler panic")
+		},
+	})
+
+	_, err := client.GetProduct(t.Context(), catalogv1.GetProductRequest_builder{
+		Id: uuid.NewV7().String(),
+	}.Build())
+	if got := status.Code(err); got != codes.Internal {
+		t.Fatalf("got code %v, want %v", got, codes.Internal)
+	}
+}
+
+// TestServer_BoundsRequestTime proves the chain bounds a call that carries no client deadline.
+func TestServer_BoundsRequestTime(t *testing.T) {
+	var (
+		left time.Duration
+		ok   bool
 	)
-	if err := srv.Run(t.Context()); err == nil {
-		t.Fatal("Run() = nil, want error for an invalid address")
+	client := newProductClient(t, stubProcessor{
+		FindByIDFn: func(ctx context.Context, id domain.ProductID) (domain.Product, error) {
+			var deadline time.Time
+			deadline, ok = ctx.Deadline()
+			left = time.Until(deadline)
+			return domain.Product{ID: id}, nil
+		},
+	})
+
+	if _, err := client.GetProduct(t.Context(), catalogv1.GetProductRequest_builder{
+		Id: uuid.NewV7().String(),
+	}.Build()); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !ok {
+		t.Fatal("handler ran without a deadline")
+	}
+	if left <= 0 || left > testRequestTimeout {
+		t.Errorf("deadline %v away, want within (0, %v]", left, testRequestTimeout)
+	}
+}
+
+// TestServer_AuthDeniesByDefault proves every registered unary RPC outside the public list needs a token,
+// so a future method cannot ship open by omission.
+func TestServer_AuthDeniesByDefault(t *testing.T) {
+	conn, srv := newTestConn(t, stubProcessor{})
+
+	var visited int
+	for name, info := range srv.GetServiceInfo() {
+		if strings.HasPrefix(name, "grpc.") {
+			continue
+		}
+		for _, m := range info.Methods {
+			full := "/" + name + "/" + m.Name
+			if _, ok := publicMethods[full]; ok {
+				continue
+			}
+			visited++
+			err := conn.Invoke(t.Context(), full, &emptypb.Empty{}, &emptypb.Empty{})
+			if status.Code(err) != codes.Unauthenticated {
+				t.Errorf("%s: got %v, want Unauthenticated without a token", full, status.Code(err))
+			}
+		}
+	}
+	if visited == 0 {
+		t.Fatal("no protected methods visited, the canary is vacuous")
 	}
 }

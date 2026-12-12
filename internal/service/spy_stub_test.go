@@ -30,18 +30,21 @@ type SpyCache struct {
 	Gets             int
 	Sets             int
 	SetMissings      int
+	FillPrevs        []cache.Entry
 	InvalidateCtxErr error
 	Invalidates      int
 	InvalidatedKeys  []string
 }
 
-func (c *SpyCache) Set(_ context.Context, _ string, _ domain.Product, _ cache.Entry) error {
+func (c *SpyCache) Set(_ context.Context, _ string, _ domain.Product, prev cache.Entry) error {
 	c.Sets++
+	c.FillPrevs = append(c.FillPrevs, prev)
 	return nil
 }
 
-func (c *SpyCache) SetMissing(_ context.Context, _ string, _ cache.Entry) error {
+func (c *SpyCache) SetMissing(_ context.Context, _ string, prev cache.Entry) error {
 	c.SetMissings++
+	c.FillPrevs = append(c.FillPrevs, prev)
 	return nil
 }
 

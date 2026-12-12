@@ -197,7 +197,7 @@ func TestPublisher_UnroutedPublishSucceeds(t *testing.T) {
 	}
 }
 
-func TestPublisher_PublishesToBoundQueue(t *testing.T) {
+func TestPublisher_RoutesByEventType(t *testing.T) {
 	t.Parallel()
 	b := setupTestContainerRabbit(t)
 	conn := b.conn
@@ -248,8 +248,8 @@ func TestPublisher_PublishesToBoundQueue(t *testing.T) {
 	}
 }
 
-// TestPublisher_RejectedIsRetryable keeps the row on a missing exchange and redeclares it on Connect.
-func TestPublisher_RejectedIsRetryable(t *testing.T) {
+// TestPublisher_MissingExchangeIsRetryable keeps the row on a missing exchange and redeclares it on Connect.
+func TestPublisher_MissingExchangeIsRetryable(t *testing.T) {
 	t.Parallel()
 	b := setupTestContainerRabbit(t)
 	conn := b.conn

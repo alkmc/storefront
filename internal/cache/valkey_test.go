@@ -3,6 +3,8 @@
 package cache
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 	"uuid"
@@ -79,6 +81,28 @@ func TestValkey_GuardRejectsStaleSet(t *testing.T) {
 	}
 	if !got.Hit || got.Product != fresh {
 		t.Errorf("final Get = %+v (hit=%v), want %+v", got.Product, got.Hit, fresh)
+	}
+}
+
+// TestValkey_HungServerTimesOut pins Timeout, without it a hung Valkey stalls reads for the whole request.
+func TestValkey_HungServerTimesOut(t *testing.T) {
+	t.Parallel()
+	v := setupTestContainerValkey(t)
+	v.cfg.Timeout = 200 * time.Millisecond
+	ctx := t.Context()
+
+	pause := v.client.B().ClientPause().Timeout(time.Second.Milliseconds()).All().Build()
+	if err := v.client.Do(ctx, pause).Error(); err != nil {
+		t.Fatalf("pause clients: %v", err)
+	}
+
+	start := time.Now()
+	_, err := v.Get(ctx, "hung")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Get on a hung server = %v, want %v", err, context.DeadlineExceeded)
+	}
+	if elapsed := time.Since(start); elapsed > 2*v.cfg.Timeout {
+		t.Errorf("Get took %v, want it cut at Timeout %v", elapsed, v.cfg.Timeout)
 	}
 }
 

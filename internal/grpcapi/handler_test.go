@@ -21,13 +21,15 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
-	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-const testJWTSecret = "test-secret"
+const (
+	testJWTSecret      = "test-secret"
+	testRequestTimeout = 2 * time.Second
+)
 
 func TestHandler_CreateProduct(t *testing.T) {
-	client := newTestClient(t, stubProcessor{
+	client := newProductClient(t, stubProcessor{
 		CreateFn: func(_ context.Context, p domain.Product) (domain.Product, error) {
 			p.ID = domain.ProductID(uuid.NewV7())
 			return p, nil
@@ -53,7 +55,7 @@ func TestHandler_CreateProduct(t *testing.T) {
 
 func TestHandler_GetProduct(t *testing.T) {
 	id := uuid.NewV7()
-	client := newTestClient(t, stubProcessor{
+	client := newProductClient(t, stubProcessor{
 		FindByIDFn: func(_ context.Context, id domain.ProductID) (domain.Product, error) {
 			return domain.Product{ID: id, Name: "Test"}, nil
 		},
@@ -73,7 +75,7 @@ func TestHandler_GetProduct(t *testing.T) {
 func TestHandler_ListProducts(t *testing.T) {
 	p1 := domain.Product{ID: domain.ProductID(uuid.NewV7()), Name: "P1"}
 	p2 := domain.Product{ID: domain.ProductID(uuid.NewV7()), Name: "P2"}
-	client := newTestClient(t, stubProcessor{
+	client := newProductClient(t, stubProcessor{
 		FindAllFn: func(_ context.Context, _ domain.Cursor, _ int) (domain.ProductPage, error) {
 			return domain.ProductPage{Items: []domain.Product{p1, p2}, HasMore: true}, nil
 		},
@@ -95,7 +97,7 @@ func TestHandler_ListProducts(t *testing.T) {
 
 func TestHandler_UpdateProduct(t *testing.T) {
 	id := uuid.NewV7()
-	client := newTestClient(t, stubProcessor{
+	client := newProductClient(t, stubProcessor{
 		UpdateFn: func(_ context.Context, p domain.Product) (domain.Product, error) {
 			p.Stock = 7 // stock comes from the store, not the request
 			return p, nil
@@ -118,7 +120,7 @@ func TestHandler_UpdateProduct(t *testing.T) {
 
 func TestHandler_DeleteProduct(t *testing.T) {
 	id := uuid.NewV7()
-	client := newTestClient(t, stubProcessor{
+	client := newProductClient(t, stubProcessor{
 		DeleteFn: func(context.Context, domain.ProductID) error { return nil },
 	})
 
@@ -259,7 +261,7 @@ func TestHandler_ErrorMapping(t *testing.T) {
 			name: "internal",
 			proc: stubProcessor{
 				CreateFn: func(context.Context, domain.Product) (domain.Product, error) {
-					return domain.Product{}, errors.New("boom")
+					return domain.Product{}, errors.New("unexpected store failure")
 				},
 			},
 			call: func(ctx context.Context, c catalogv1.ProductServiceClient) error {
@@ -274,7 +276,7 @@ func TestHandler_ErrorMapping(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := newTestClient(t, tt.proc)
+			client := newProductClient(t, tt.proc)
 			// the token is inert on public methods and lets the protected ones reach the handler
 			if got := status.Code(tt.call(authCtx(t, uuid.NewV7()), client)); got != tt.want {
 				t.Errorf("got code %v, want %v", got, tt.want)
@@ -415,87 +417,6 @@ func TestHandler_CreateOrder_Idempotency(t *testing.T) {
 	})
 }
 
-func testMoney(amount int64) *catalogv1.Money {
-	return catalogv1.Money_builder{MinorAmount: amount, Currency: string(domain.CurrencyPLN)}.Build()
-}
-
-// newTestClient wires the handler behind an in-memory gRPC server over bufconn.
-func newTestClient(t *testing.T, p processor) catalogv1.ProductServiceClient {
-	t.Helper()
-	conn, _ := newTestConn(t, p)
-	return catalogv1.NewProductServiceClient(conn)
-}
-
-func newOrderClient(t *testing.T, p processor) orderv1.OrderServiceClient {
-	t.Helper()
-	conn, _ := newTestConn(t, p)
-	return orderv1.NewOrderServiceClient(conn)
-}
-
-// newTestConn serves the real newServer chain, auth included, over bufconn.
-func newTestConn(t *testing.T, p processor) (*grpc.ClientConn, *grpc.Server) {
-	t.Helper()
-	const maxRequestBytes = 1 << 20 // 1 MiB
-
-	s := NewServer(
-		ServerCfg{RequestTimeout: 2 * time.Second, MaxRequestBytes: maxRequestBytes},
-		p, auth.NewVerifier(testJWTSecret), slog.New(slog.DiscardHandler),
-	)
-	lis := bufconn.Listen(maxRequestBytes)
-	srv := s.newServer()
-	go func() {
-		_ = srv.Serve(lis)
-	}()
-	t.Cleanup(srv.Stop)
-
-	conn, err := grpc.NewClient(
-		"passthrough:///bufnet",
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-			return lis.DialContext(ctx)
-		}),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
-	if err != nil {
-		t.Fatalf("failed to dial bufconn: %v", err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	return conn, srv
-}
-
-// TestAuthDeniesByDefault proves every registered unary RPC outside the public list needs a token,
-// so a future method cannot ship open by omission.
-func TestAuthDeniesByDefault(t *testing.T) {
-	conn, srv := newTestConn(t, stubProcessor{})
-
-	var visited int
-	for name, info := range srv.GetServiceInfo() {
-		if strings.HasPrefix(name, "grpc.") {
-			continue
-		}
-		for _, m := range info.Methods {
-			full := "/" + name + "/" + m.Name
-			if _, ok := publicMethods[full]; ok {
-				continue
-			}
-			visited++
-			err := conn.Invoke(t.Context(), full, &emptypb.Empty{}, &emptypb.Empty{})
-			if status.Code(err) != codes.Unauthenticated {
-				t.Errorf("%s: got %v, want Unauthenticated without a token", full, status.Code(err))
-			}
-		}
-	}
-	if visited == 0 {
-		t.Fatal("no protected methods visited, the canary is vacuous")
-	}
-}
-
-// authCtx carries a valid bearer token in the outgoing metadata.
-func authCtx(t *testing.T, sub uuid.UUID) context.Context {
-	t.Helper()
-	token := authtest.Token(testJWTSecret, sub, time.Now().Add(time.Hour))
-	return metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+token)
-}
-
 func TestHandler_GetOrder(t *testing.T) {
 	sub := uuid.NewV7()
 	orderID := uuid.NewV7()
@@ -588,35 +509,56 @@ func TestHandler_ListOrders(t *testing.T) {
 	}
 }
 
-func TestHandler_ProtectedMethodsRequireToken(t *testing.T) {
-	conn, _ := newTestConn(t, stubProcessor{
-		FindByIDFn: func(_ context.Context, id domain.ProductID) (domain.Product, error) {
-			return domain.Product{ID: id, Name: "Public"}, nil
-		},
-	})
-	products := catalogv1.NewProductServiceClient(conn)
-	orders := orderv1.NewOrderServiceClient(conn)
+func testMoney(amount int64) *catalogv1.Money {
+	return catalogv1.Money_builder{MinorAmount: amount, Currency: string(domain.CurrencyPLN)}.Build()
+}
 
-	if _, err := orders.CreateOrder(t.Context(), orderv1.CreateOrderRequest_builder{
-		ProductId: uuid.NewV7().String(), Quantity: 1,
-	}.Build()); status.Code(err) != codes.Unauthenticated {
-		t.Errorf("create order: got %v, want Unauthenticated", status.Code(err))
-	}
-	if _, err := orders.ListOrders(
-		t.Context(), orderv1.ListOrdersRequest_builder{}.Build(),
-	); status.Code(err) != codes.Unauthenticated {
-		t.Errorf("list orders: got %v, want Unauthenticated", status.Code(err))
-	}
-	if _, err := orders.GetOrder(t.Context(), orderv1.GetOrderRequest_builder{
-		Id: uuid.NewV7().String(),
-	}.Build()); status.Code(err) != codes.Unauthenticated {
-		t.Errorf("get order: got %v, want Unauthenticated", status.Code(err))
-	}
+// newProductClient wires the handler behind an in-memory gRPC server over bufconn.
+func newProductClient(t *testing.T, p processor) catalogv1.ProductServiceClient {
+	t.Helper()
+	conn, _ := newTestConn(t, p)
+	return catalogv1.NewProductServiceClient(conn)
+}
 
-	// the catalog stays public, no token needed
-	if _, err := products.GetProduct(t.Context(), catalogv1.GetProductRequest_builder{
-		Id: uuid.NewV7().String(),
-	}.Build()); err != nil {
-		t.Errorf("public get product: unexpected error %v", err)
+func newOrderClient(t *testing.T, p processor) orderv1.OrderServiceClient {
+	t.Helper()
+	conn, _ := newTestConn(t, p)
+	return orderv1.NewOrderServiceClient(conn)
+}
+
+// newTestConn serves the real newServer chain, auth included, over bufconn.
+func newTestConn(t *testing.T, p processor) (*grpc.ClientConn, *grpc.Server) {
+	t.Helper()
+	const maxRequestBytes = 1 << 20 // 1 MiB
+
+	s := NewServer(
+		ServerCfg{RequestTimeout: testRequestTimeout, MaxRequestBytes: maxRequestBytes},
+		p, auth.NewVerifier(testJWTSecret), slog.New(slog.DiscardHandler),
+	)
+	lis := bufconn.Listen(maxRequestBytes)
+	srv := s.newServer()
+	go func() {
+		_ = srv.Serve(lis)
+	}()
+	t.Cleanup(srv.Stop)
+
+	conn, err := grpc.NewClient(
+		"passthrough:///bufnet",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return lis.DialContext(ctx)
+		}),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		t.Fatalf("failed to dial bufconn: %v", err)
 	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn, srv
+}
+
+// authCtx carries a valid bearer token in the outgoing metadata.
+func authCtx(t *testing.T, sub uuid.UUID) context.Context {
+	t.Helper()
+	token := authtest.Token(testJWTSecret, sub, time.Now().Add(time.Hour))
+	return metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+token)
 }

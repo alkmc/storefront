@@ -337,7 +337,7 @@ func TestPostgres_Delete(t *testing.T) {
 	}
 }
 
-func TestPostgres_Delete_ProductInUse(t *testing.T) {
+func TestPostgres_Delete_BlockedByOrders(t *testing.T) {
 	repo := setupTestContainerDB(t)
 	ctx := t.Context()
 

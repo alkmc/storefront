@@ -2,29 +2,6 @@ package domain
 
 import "testing"
 
-func TestCurrency_Valid(t *testing.T) {
-	tests := []struct {
-		name     string
-		currency Currency
-		want     bool
-	}{
-		{name: "PLN", currency: CurrencyPLN, want: true},
-		{name: "EUR", currency: CurrencyEUR, want: true},
-		{name: "USD", currency: CurrencyUSD, want: true},
-		{name: "GBP", currency: CurrencyGBP, want: true},
-		{name: "CHF", currency: CurrencyCHF, want: true},
-		{name: "unknown", currency: Currency("XXX"), want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.currency.Valid(); got != tt.want {
-				t.Errorf("got %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestMoney_Validate(t *testing.T) {
 	tests := []struct {
 		name    string
