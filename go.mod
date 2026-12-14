@@ -11,7 +11,7 @@ require (
 	github.com/jub0bs/cors v1.3.0
 	github.com/klauspost/compress v1.20.5
 	github.com/pressly/goose/v3 v3.30.2
-	github.com/rabbitmq/rabbitmq-amqp-go-client v1.6.0
+	github.com/rabbitmq/rabbitmq-amqp-go-client v1.6.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/rabbitmq v0.45.0
