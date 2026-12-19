@@ -8,11 +8,11 @@ Makefile
 api.rest
 LICENSE
 *.md
-*_test.go
-.DS_Store
+**/*_test.go
+**/.DS_Store
 .env
 .env.*
 !.env.example
 compose.yaml
-Dockerfile
+Dockerfile*
 .dockerignore
