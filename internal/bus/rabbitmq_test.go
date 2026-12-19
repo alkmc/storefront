@@ -92,12 +92,6 @@ func closeBrokerConnections(t *testing.T, b testBroker) {
 	rabbitmqctl(t, b, "close_all_connections", "integration test")
 }
 
-// setConfigurePermission sets the regexp of resources the test user may declare.
-func setConfigurePermission(t *testing.T, b testBroker, configure string) {
-	t.Helper()
-	rabbitmqctl(t, b, "set_permissions", b.container.AdminUsername, configure, ".*", ".*")
-}
-
 func rabbitmqctl(t *testing.T, b testBroker, args ...string) {
 	t.Helper()
 	code, out, err := b.container.Exec(t.Context(), append([]string{"rabbitmqctl"}, args...))
@@ -305,25 +299,23 @@ func TestPublisher_RedeclaresLostExchangeOnReconnect(t *testing.T) {
 	}
 }
 
-// TestPublisher_RedialsWhenRecoveryLosesExchange pins that a recovery without the exchange heals.
-func TestPublisher_RedialsWhenRecoveryLosesExchange(t *testing.T) {
+// TestPublisher_RedialsWhenManagementIsLost heals a connection that can no longer declare.
+func TestPublisher_RedialsWhenManagementIsLost(t *testing.T) {
 	t.Parallel()
 	b := setupTestContainerRabbit(t)
 	ctx := t.Context()
 
 	pub := connectPublisher(t, b.url)
-	states := watchStates(pub)
+	if err := pub.conn.Management().Close(ctx); err != nil {
+		t.Fatalf("close management session: %v", err)
+	}
 	if err := b.conn.Management().DeleteExchange(ctx, Exchange); err != nil {
 		t.Fatalf("delete exchange: %v", err)
 	}
-	setConfigurePermission(t, b, "^$")
-	closeBrokerConnections(t, b)
-	waitReopened(t, states)
-	setConfigurePermission(t, b, ".*")
 
 	if err := pub.Publish(ctx, testRecord(event.TypeCreated)); err == nil ||
 		errors.Is(err, event.ErrUndeliverable) {
-		t.Fatalf("publish after a failed recovery = %v, want a retryable error", err)
+		t.Fatalf("publish to a missing exchange = %v, want a retryable error", err)
 	}
 	waitPublishSucceeds(t, pub, testRecord(event.TypeCreated))
 }

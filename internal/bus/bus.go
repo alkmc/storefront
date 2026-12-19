@@ -108,7 +108,7 @@ func (p *Publisher) alive() bool {
 	return !closed
 }
 
-// exchangeMissing reports a missing exchange, which needs a fresh connection to redeclare.
+// exchangeMissing reports a missing exchange, which a fresh connection can redeclare.
 func exchangeMissing(outcome rabbitmqamqp.DeliveryState) bool {
 	rejected, ok := outcome.(*rabbitmqamqp.StateRejected)
 	return ok && rejected.Error != nil && rejected.Error.Condition == condNotFound
