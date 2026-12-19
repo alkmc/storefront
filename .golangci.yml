@@ -18,25 +18,30 @@ linters:
     - canonicalheader
     - containedctx
     - contextcheck
+    - dupword
     - durationcheck
     - errchkjson
     - errname
     - errorlint
     - exhaustive
     - fatcontext
-    - forcetypeassert
     - forbidigo
+    - forcetypeassert
     - gocheckcompilerdirectives
-    - gosec
     - gocritic
+    - godot
+    - gomoddirectives
+    - gosec
     - iface
     - lll
     - makezero
+    - misspell
     - modernize
     - musttag
     - nilnesserr
     - nilnil
     - noctx
+    - nolintlint
     - nosprintfhostport
     - perfsprint
     - prealloc
@@ -49,17 +54,23 @@ linters:
     - sloglint
     - sqlclosecheck
     - thelper
-    - unparam
     - unconvert
+    - unparam
     - unqueryvet
-    - usetesting
     - usestdlibvars
+    - usetesting
     - wastedassign
   settings:
     exhaustive:
+      check:
+        - switch
+        - mapliteral
       # slog.Kind switches are partial by design, a ReplaceAttr handler rewrites only two kinds
       ignore-types:
         - ^log/slog\.Kind$
+    gocritic:
+      enabled-tags:
+        - diagnostic
     govet:
       enable-all: true
       disable:
@@ -68,14 +79,32 @@ linters:
     lll:
       line-length: 110
       tab-width: 1
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      enable-default-rules: true
+      rules:
+        - name: datarace
+        - name: defer
+        - name: modifies-value-receiver
+        - name: struct-tag
+        - name: unnecessary-format
     rowserrcheck:
       packages:
         - github.com/jackc/pgx/v5
+    sloglint:
+      attr-only: true
+      key-naming-case: snake
+      msg-style: lowercased
+    staticcheck:
+      checks:
+        - all
   exclusions:
     generated: strict
+    warn-unused: true
     presets:
       - comments
-      - std-error-handling
     rules:
       # respond writes JSON under nosniff, so echoed input can't render as HTML
       - path: internal/httpapi/codec\.go$

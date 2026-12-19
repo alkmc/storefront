@@ -5,8 +5,8 @@ import "errors"
 // Currency is a supported ISO 4217 currency code.
 type Currency string
 
+// Keep this list in sync with the products.currency CHECK constraint.
 const (
-	// Keep this list in sync with the products.currency CHECK constraint.
 	CurrencyPLN Currency = "PLN"
 	CurrencyEUR Currency = "EUR"
 	CurrencyUSD Currency = "USD"

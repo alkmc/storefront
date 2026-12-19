@@ -17,10 +17,10 @@ import (
 )
 
 const (
-	// keep in sync with compose.yaml
+	// keep in sync with compose.yaml.
 	rabbitmqImage = "rabbitmq:4.4-management"
 
-	// a routing regression must fail the test instead of blocking until the binary times out
+	// a routing regression must fail the test instead of blocking until the binary times out.
 	receiveTimeout = 5 * time.Second
 	// recoveryTimeout outlasts the library's first 5s reconnect delay plus jitter and dial.
 	recoveryTimeout = 30 * time.Second

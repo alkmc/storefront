@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// keep in sync with compose.yaml, IFEQ needs Valkey 8.1 or later
+	// keep in sync with compose.yaml, IFEQ needs Valkey 8.1 or later.
 	valkeyImage = "valkey/valkey:9.2"
 
 	testTTL     = time.Minute

@@ -85,7 +85,7 @@ func TestPostgres_Save(t *testing.T) {
 			_, err := repo.Save(ctx, tt.product)
 			if tt.wantErr {
 				if err == nil {
-					t.Fatalf("expected error")
+					t.Fatal("expected error")
 				}
 				return
 			}
@@ -279,7 +279,7 @@ func TestPostgres_Update(t *testing.T) {
 			updated, err := repo.Update(ctx, tt.product)
 			if tt.wantErr {
 				if err == nil {
-					t.Fatalf("expected error")
+					t.Fatal("expected error")
 				}
 				if tt.wantErrIs != nil && !errors.Is(err, tt.wantErrIs) {
 					t.Fatalf("expected %v, got %v", tt.wantErrIs, err)

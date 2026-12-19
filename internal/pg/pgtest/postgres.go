@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	// keep in sync with compose.yaml
+	// keep in sync with compose.yaml.
 	postgresImage = "postgres:19"
 
 	dbName     = "testdb"

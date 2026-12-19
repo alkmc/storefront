@@ -236,7 +236,7 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		default:
 			h.respondServerError(
 				w, err, "failed to create order",
-				slog.Any("error", err), slog.String("productId", productID.String()),
+				slog.Any("error", err), slog.String("product_id", productID.String()),
 			)
 		}
 		return

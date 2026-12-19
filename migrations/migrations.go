@@ -65,7 +65,7 @@ func Verify(ctx context.Context, dsn string) error {
 		return fmt.Errorf("parse pg config: %w", err)
 	}
 	db := stdlib.OpenDB(*cfg)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	if err := db.PingContext(ctx); err != nil {
 		return fmt.Errorf("ping db: %w", err)

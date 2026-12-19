@@ -231,7 +231,7 @@ func doGet[T any](t *testing.T, mux http.Handler, sub uuid.UUID, url string, wan
 	return decodeJSON[T](t, rec.Body)
 }
 
-// postOrder sends a create-order request with the given Idempotency-Key, omitted when empty
+// postOrder sends a create-order request with the given Idempotency-Key, omitted when empty.
 func postOrder(
 	t *testing.T, mux http.Handler, sub, productID uuid.UUID, qty int64, key string,
 ) *httptest.ResponseRecorder {

@@ -21,13 +21,13 @@ var (
 )
 
 const (
-	// MaxProductNameLen is the width of products.name, Postgres counts it in characters
+	// MaxProductNameLen is the width of products.name, Postgres counts it in characters.
 	MaxProductNameLen = 100
-	// MaxStock is the upper bound of products.stock, a Postgres INTEGER
+	// MaxStock is the upper bound of products.stock, a Postgres INTEGER.
 	MaxStock = math.MaxInt32
 
 	minPurchaseQuantity = 1
-	// maxPurchaseQuantity caps a request so absurd quantities fail as invalid input, not insufficient stock
+	// maxPurchaseQuantity caps a request so absurd quantities fail as invalid input, not insufficient stock.
 	maxPurchaseQuantity = 10000
 )
 

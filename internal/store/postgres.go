@@ -23,7 +23,7 @@ const (
 	classInsufficientResources = "53"
 	classOperatorIntervention  = "57"
 	classSystemError           = "58"
-	// SQLSTATEs of a blocked delete
+	// SQLSTATEs of a blocked delete.
 	codeRestrictViolation   = "23001"
 	codeForeignKeyViolation = "23503"
 )

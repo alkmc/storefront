@@ -38,7 +38,7 @@ func TestProduct_Validate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.product.Validate()
 			if tt.wantErr && err == nil {
-				t.Fatalf("expected error")
+				t.Fatal("expected error")
 			}
 			if !tt.wantErr && err != nil {
 				t.Fatalf("unexpected error: %v", err)

@@ -74,7 +74,7 @@ func TestPostgresDSN(t *testing.T) {
 				t.Errorf("user = %q, want %q", got.User, tc.cfg.User)
 			}
 			if got.Password != tc.cfg.Password.Reveal() {
-				t.Errorf("password does not round-trip")
+				t.Error("password does not round-trip")
 			}
 			if got.Database != tc.cfg.Database {
 				t.Errorf("database = %q, want %q", got.Database, tc.cfg.Database)
