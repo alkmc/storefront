@@ -6,6 +6,8 @@
 .golangci.yml
 Makefile
 api/api.rest
+api/buf*.yaml
+api/proto
 LICENSE
 *.md
 **/*_test.go
