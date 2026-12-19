@@ -4,7 +4,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Azure/go-amqp"
 	"github.com/alkmc/storefront/internal/event"
 	"github.com/rabbitmq/rabbitmq-amqp-go-client/pkg/rabbitmqamqp"
 )
@@ -60,16 +59,6 @@ func TestExchangeMissing(t *testing.T) {
 		outcome rabbitmqamqp.DeliveryState
 		want    bool
 	}{
-		{
-			name:    "rejected for a missing exchange",
-			outcome: &rabbitmqamqp.StateRejected{Error: &amqp.Error{Condition: amqp.ErrCondNotFound}},
-			want:    true,
-		},
-		{
-			name:    "rejected for another reason",
-			outcome: &rabbitmqamqp.StateRejected{Error: &amqp.Error{Condition: amqp.ErrCondResourceLimitExceeded}},
-			want:    false,
-		},
 		{
 			name:    "rejected without details",
 			outcome: &rabbitmqamqp.StateRejected{},

@@ -8,13 +8,17 @@ import (
 	"math"
 	"time"
 
-	"github.com/Azure/go-amqp"
 	"github.com/alkmc/storefront/internal/event"
 	"github.com/rabbitmq/rabbitmq-amqp-go-client/pkg/rabbitmqamqp"
 )
 
-// Exchange is the topic exchange that carries product events.
-const Exchange = "storefront.product"
+const (
+	// Exchange is the topic exchange that carries product events.
+	Exchange = "storefront.product"
+
+	// condNotFound is the AMQP 1.0 error condition for a missing entity.
+	condNotFound = "amqp:not-found"
+)
 
 // Publisher emits outbox records to a RabbitMQ topic exchange.
 type Publisher struct {
@@ -107,7 +111,7 @@ func (p *Publisher) alive() bool {
 // exchangeMissing reports a missing exchange, which needs a fresh connection to redeclare.
 func exchangeMissing(outcome rabbitmqamqp.DeliveryState) bool {
 	rejected, ok := outcome.(*rabbitmqamqp.StateRejected)
-	return ok && rejected.Error != nil && rejected.Error.Condition == amqp.ErrCondNotFound
+	return ok && rejected.Error != nil && rejected.Error.Condition == condNotFound
 }
 
 // openPublisher declares the topic exchange and opens a publisher on conn.
