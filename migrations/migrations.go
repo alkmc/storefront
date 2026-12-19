@@ -10,12 +10,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/database"
 	"github.com/pressly/goose/v3/lock"
 )
 
 //go:embed *.sql
 var sqlFiles embed.FS
 
+var errSchemaOutdated = errors.New("schema outdated: run migrations")
+
+// Up applies pending migrations under a session lock, so concurrent deploys apply each one once.
 func Up(ctx context.Context, db *sql.DB) ([]*goose.MigrationResult, error) {
 	p, err := newLockingProvider(db)
 	if err != nil {
@@ -28,6 +32,7 @@ func Up(ctx context.Context, db *sql.DB) ([]*goose.MigrationResult, error) {
 	return results, nil
 }
 
+// Down rolls back only the latest migration and is meant for local development.
 func Down(ctx context.Context, db *sql.DB) (*goose.MigrationResult, error) {
 	p, err := newLockingProvider(db)
 	if err != nil {
@@ -40,6 +45,7 @@ func Down(ctx context.Context, db *sql.DB) (*goose.MigrationResult, error) {
 	return result, nil
 }
 
+// Status lists applied and pending migrations without a lock, so it never blocks behind a running one.
 func Status(ctx context.Context, db *sql.DB) ([]*goose.MigrationStatus, error) {
 	p, err := newProvider(db)
 	if err != nil {
@@ -52,6 +58,7 @@ func Status(ctx context.Context, db *sql.DB) ([]*goose.MigrationStatus, error) {
 	return status, nil
 }
 
+// Verify rejects a schema with pending migrations, without letting goose create its version table.
 func Verify(ctx context.Context, dsn string) error {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
@@ -63,6 +70,17 @@ func Verify(ctx context.Context, dsn string) error {
 	if err := db.PingContext(ctx); err != nil {
 		return fmt.Errorf("ping db: %w", err)
 	}
+	return checkSchema(ctx, db)
+}
+
+func checkSchema(ctx context.Context, db *sql.DB) error {
+	exists, err := versionTableExists(ctx, db)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errSchemaOutdated
+	}
 
 	p, err := newProvider(db)
 	if err != nil {
@@ -73,9 +91,31 @@ func Verify(ctx context.Context, dsn string) error {
 		return fmt.Errorf("check pending migrations: %w", err)
 	}
 	if pending {
-		return errors.New("schema outdated: run migrations")
+		return errSchemaOutdated
 	}
 	return nil
+}
+
+// tableChecker avoids StoreExtender, which may grow and break the assertion.
+type tableChecker interface {
+	TableExists(context.Context, database.DBTxConn) (bool, error)
+}
+
+// versionTableExists guards HasPending, which creates the version table when it is missing.
+func versionTableExists(ctx context.Context, db *sql.DB) (bool, error) {
+	store, err := database.NewStore(database.DialectPostgres, goose.DefaultTablename)
+	if err != nil {
+		return false, fmt.Errorf("create goose store: %w", err)
+	}
+	checker, ok := store.(tableChecker)
+	if !ok {
+		return false, errors.New("goose store cannot check whether the version table exists")
+	}
+	exists, err := checker.TableExists(ctx, db)
+	if err != nil {
+		return false, fmt.Errorf("check version table: %w", err)
+	}
+	return exists, nil
 }
 
 func newProvider(db *sql.DB, opts ...goose.ProviderOption) (*goose.Provider, error) {
