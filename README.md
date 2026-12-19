@@ -88,7 +88,7 @@ A missing or over-long key answers `400`.
 The first call runs, a repeat with the same key and body replays the stored result with
 `Idempotency-Replayed: true`, and the same key with a different body answers `422`.  
 gRPC carries the key in the `idempotency-key` metadata.  
-See `api.rest` for the full set of example requests.
+See `api/api.rest` for the full set of example requests.
 
 ### Auth & orders
 

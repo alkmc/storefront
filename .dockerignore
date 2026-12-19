@@ -5,7 +5,7 @@
 .github
 .golangci.yml
 Makefile
-api.rest
+api/api.rest
 LICENSE
 *.md
 **/*_test.go

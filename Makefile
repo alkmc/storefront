@@ -16,7 +16,7 @@ fix:
 	go fix -tags integration ./... && golangci-lint run --fix
 
 lint:
-	golangci-lint run && buf lint
+	golangci-lint run && buf lint api
 
 deadcode:
 	go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test -tags integration ./...
@@ -25,7 +25,7 @@ vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
 proto:
-	buf generate
+	buf generate --template api/buf.gen.yaml api
 
 up:
 	docker compose up --build -d
