@@ -10,7 +10,7 @@ services:
     ports:
       - "${PG_PORT}:5432"
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "${PG_USER}", "-d", "${PG_DB}"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "${PG_USER}", "-d", "${PG_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
