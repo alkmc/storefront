@@ -3,10 +3,10 @@ package store
 import (
 	"context"
 	"errors"
-	"uuid"
 
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/event"
+	"github.com/alkmc/storefront/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -15,13 +15,19 @@ import (
 func (pg *Postgres) Save(
 	ctx context.Context, p domain.Product,
 ) (domain.Product, error) {
-	err := pg.withTx(ctx, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(
-			ctx, queryInsert, uuid.UUID(p.ID), p.Name, p.Price.MinorAmount, string(p.Price.Currency), p.Stock,
-		).Scan(&p.Version); err != nil {
+	err := pg.withTx(ctx, func(q *db.Queries) error {
+		version, err := q.InsertProduct(ctx, db.InsertProductParams{
+			ID:         p.ID,
+			Name:       p.Name,
+			PriceMinor: p.Price.MinorAmount,
+			Currency:   p.Price.Currency,
+			Stock:      p.Stock,
+		})
+		if err != nil {
 			return err
 		}
-		return insertOutbox(ctx, tx, event.New(event.TypeCreated, p))
+		p.Version = version
+		return insertOutbox(ctx, q, event.New(event.TypeCreated, p))
 	})
 	if err != nil {
 		return domain.Product{}, err
@@ -32,7 +38,7 @@ func (pg *Postgres) Save(
 func (pg *Postgres) FindByID(
 	ctx context.Context, id domain.ProductID,
 ) (domain.Product, error) {
-	p, err := scanProduct(pg.pool.QueryRow(ctx, queryGetByID, uuid.UUID(id)))
+	row, err := pg.queries.GetProduct(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.Product{}, domain.ErrNotFound
@@ -40,60 +46,51 @@ func (pg *Postgres) FindByID(
 		return domain.Product{}, mapDBError(err)
 	}
 
-	return p, nil
+	return toProduct(row), nil
 }
 
 func (pg *Postgres) FindAll(
 	ctx context.Context, cursor domain.Cursor, limit int,
 ) (domain.ProductPage, error) {
-	var (
-		rows      pgx.Rows
-		err       error
-		pageLimit = limit + 1
-	)
-
-	if id, ok := cursor.After(); ok {
-		rows, err = pg.pool.Query(ctx, queryGetAllAfterCursor, id, pageLimit)
-	} else {
-		rows, err = pg.pool.Query(ctx, queryGetAll, pageLimit)
-	}
+	rows, err := pg.listProducts(ctx, cursor, int64(limit)+1)
 	if err != nil {
 		return domain.ProductPage{}, mapDBError(err)
 	}
-	defer rows.Close()
 
-	products := make([]domain.Product, 0, limit+1)
-	for rows.Next() {
-		p, err := scanProduct(rows)
-		if err != nil {
-			return domain.ProductPage{}, mapDBError(err)
-		}
-		products = append(products, p)
+	products := make([]domain.Product, 0, len(rows))
+	for _, row := range rows {
+		products = append(products, toProduct(row))
 	}
-
-	if err = rows.Err(); err != nil {
-		return domain.ProductPage{}, mapDBError(err)
-	}
-
 	return productPage(products, limit), nil
+}
+
+// listProducts reads up to n products, resuming after cursor when it is set.
+func (pg *Postgres) listProducts(ctx context.Context, cursor domain.Cursor, n int64) ([]db.Product, error) {
+	if id, ok := cursor.After(); ok {
+		return pg.queries.ListProductsAfter(ctx, db.ListProductsAfterParams{ID: domain.ProductID(id), Limit: n})
+	}
+	return pg.queries.ListProducts(ctx, n)
 }
 
 // Update rewrites the product and stores its updated event in one tx.
 func (pg *Postgres) Update(
 	ctx context.Context, p domain.Product,
 ) (domain.Product, error) {
-	err := pg.withTx(ctx, func(tx pgx.Tx) error {
-		updated, err := scanProduct(tx.QueryRow(
-			ctx, queryUpdate, uuid.UUID(p.ID), p.Name, p.Price.MinorAmount, string(p.Price.Currency),
-		))
+	err := pg.withTx(ctx, func(q *db.Queries) error {
+		updated, err := q.UpdateProduct(ctx, db.UpdateProductParams{
+			ID:         p.ID,
+			Name:       p.Name,
+			PriceMinor: p.Price.MinorAmount,
+			Currency:   p.Price.Currency,
+		})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return domain.ErrNotFound
 			}
 			return err
 		}
-		p = updated
-		return insertOutbox(ctx, tx, event.New(event.TypeUpdated, p))
+		p = toProduct(updated)
+		return insertOutbox(ctx, q, event.New(event.TypeUpdated, p))
 	})
 	if err != nil {
 		return domain.Product{}, err
@@ -103,9 +100,9 @@ func (pg *Postgres) Update(
 
 // Delete removes the product and stores its deleted event in one tx.
 func (pg *Postgres) Delete(ctx context.Context, id domain.ProductID) error {
-	return pg.withTx(ctx, func(tx pgx.Tx) error {
-		var version int64
-		if err := tx.QueryRow(ctx, queryDelete, uuid.UUID(id)).Scan(&version); err != nil {
+	return pg.withTx(ctx, func(q *db.Queries) error {
+		version, err := q.DeleteProduct(ctx, id)
+		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return domain.ErrNotFound
 			}
@@ -115,7 +112,7 @@ func (pg *Postgres) Delete(ctx context.Context, id domain.ProductID) error {
 			return err
 		}
 		deleted := domain.Product{ID: id, Version: version}
-		return insertOutbox(ctx, tx, event.New(event.TypeDeleted, deleted))
+		return insertOutbox(ctx, q, event.New(event.TypeDeleted, deleted))
 	})
 }
 
@@ -128,34 +125,40 @@ func (pg *Postgres) CreateOrder(
 }
 
 // purchaseTx does the CreateOrder writes within the caller's tx.
-func purchaseTx(ctx context.Context, tx pgx.Tx, o domain.Order) (domain.Order, error) {
-	p, err := scanProduct(tx.QueryRow(ctx, queryPurchase, uuid.UUID(o.ProductID), o.Quantity))
+func purchaseTx(ctx context.Context, q *db.Queries, o domain.Order) (domain.Order, error) {
+	row, err := q.PurchaseProduct(ctx, db.PurchaseProductParams{ID: o.ProductID, Quantity: o.Quantity})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.Order{}, purchaseNoRowError(ctx, tx, uuid.UUID(o.ProductID))
+			return domain.Order{}, purchaseNoRowError(ctx, q, o.ProductID)
 		}
 		return domain.Order{}, err
 	}
 
+	p := toProduct(row)
 	// the order snapshots the unit price returned by the decrement
 	o.UnitPrice = p.Price
-	if err := tx.QueryRow(
-		ctx, queryInsertOrder, uuid.UUID(o.ID), uuid.UUID(o.UserID), uuid.UUID(o.ProductID), o.Quantity,
-		o.UnitPrice.MinorAmount, string(o.UnitPrice.Currency),
-	).Scan(&o.CreatedAt); err != nil {
+	o.CreatedAt, err = q.InsertOrder(ctx, db.InsertOrderParams{
+		ID:             o.ID,
+		UserID:         o.UserID,
+		ProductID:      o.ProductID,
+		Quantity:       o.Quantity,
+		UnitPriceMinor: o.UnitPrice.MinorAmount,
+		Currency:       o.UnitPrice.Currency,
+	})
+	if err != nil {
 		return domain.Order{}, err
 	}
 
-	if err := insertOutbox(ctx, tx, event.NewPurchased(p, o.Quantity)); err != nil {
+	if err := insertOutbox(ctx, q, event.NewPurchased(p, o.Quantity)); err != nil {
 		return domain.Order{}, err
 	}
 	return o, nil
 }
 
 // purchaseNoRowError tells a missing product apart from insufficient stock.
-func purchaseNoRowError(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
-	var exists bool
-	if err := tx.QueryRow(ctx, queryProductExists, id).Scan(&exists); err != nil {
+func purchaseNoRowError(ctx context.Context, q *db.Queries, id domain.ProductID) error {
+	exists, err := q.ProductExists(ctx, id)
+	if err != nil {
 		return err
 	}
 	if !exists {
@@ -171,19 +174,15 @@ func isProductInUse(err error) bool {
 	return ok && (pgErr.Code == codeRestrictViolation || pgErr.Code == codeForeignKeyViolation)
 }
 
-// scanProduct reads one products row in the column order of the product queries.
-func scanProduct(row pgx.Row) (domain.Product, error) {
-	var (
-		id uuid.UUID
-		p  domain.Product
-	)
-	if err := row.Scan(
-		&id, &p.Name, &p.Price.MinorAmount, &p.Price.Currency, &p.Stock, &p.Version,
-	); err != nil {
-		return domain.Product{}, err
+// toProduct converts a products row to its domain form.
+func toProduct(row db.Product) domain.Product {
+	return domain.Product{
+		ID:      row.ID,
+		Name:    row.Name,
+		Price:   domain.Money{MinorAmount: row.PriceMinor, Currency: row.Currency},
+		Stock:   row.Stock,
+		Version: row.Version,
 	}
-	p.ID = domain.ProductID(id)
-	return p, nil
 }
 
 func productPage(products []domain.Product, limit int) domain.ProductPage {

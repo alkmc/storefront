@@ -14,6 +14,7 @@ import (
 
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/event"
+	"github.com/alkmc/storefront/internal/store/db"
 )
 
 func TestOutbox_WritesEmitEventsInTx(t *testing.T) {
@@ -339,10 +340,9 @@ func seedProducts(t *testing.T, repo *Postgres, n int) {
 func seedOutboxRows(t *testing.T, repo *Postgres, eventTypes ...string) {
 	t.Helper()
 	for i, typ := range eventTypes {
-		if _, err := repo.pool.Exec(
-			t.Context(),
-			queryInsertOutbox, uuid.NewV7(), typ, []byte(`{}`),
-		); err != nil {
+		if err := repo.queries.InsertOutbox(t.Context(), db.InsertOutboxParams{
+			MessageID: uuid.NewV7(), EventType: typ, Payload: []byte(`{}`),
+		}); err != nil {
 			t.Fatalf("seed outbox row %d: %v", i, err)
 		}
 	}
@@ -368,9 +368,9 @@ func holdClaim(t *testing.T, repo *Postgres) uuid.UUID {
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) })
 
-	rows, err := claimOutbox(t.Context(), tx, 1)
+	rows, err := claimOutbox(t.Context(), db.New(tx), 1)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("hold claim: got %d rows err=%v, want 1 <nil>", len(rows), err)
 	}
-	return rows[0].record.MessageID
+	return rows[0].MessageID
 }

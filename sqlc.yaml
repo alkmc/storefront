@@ -1,0 +1,25 @@
+version: "2"
+sql:
+  - engine: postgresql
+    schema: migrations
+    queries: internal/store/query.sql
+    gen:
+      go:
+        package: db
+        out: internal/store/db
+        sql_package: pgx/v5
+        overrides:
+          - {db_type: uuid, go_type: uuid.UUID}
+          - {db_type: timestamptz, go_type: time.Time}
+          - {db_type: pg_catalog.int4, go_type: int64}
+          - {db_type: integer, go_type: int64}
+          - {db_type: int, go_type: int64}
+          - {column: products.id, go_type: github.com/alkmc/storefront/internal/domain.ProductID}
+          - {column: orders.id, go_type: github.com/alkmc/storefront/internal/domain.OrderID}
+          - {column: orders.user_id, go_type: github.com/alkmc/storefront/internal/domain.UserID}
+          - {column: orders.product_id, go_type: github.com/alkmc/storefront/internal/domain.ProductID}
+          - {column: products.currency, go_type: github.com/alkmc/storefront/internal/domain.Currency}
+          - {column: orders.currency, go_type: github.com/alkmc/storefront/internal/domain.Currency}
+          - {column: idempotency_keys.user_id, go_type: github.com/alkmc/storefront/internal/domain.UserID}
+          - {column: idempotency_keys.key, go_type: github.com/alkmc/storefront/internal/domain.IdempotencyKey}
+          - {column: idempotency_keys.order_id, go_type: {import: github.com/alkmc/storefront/internal/domain, type: OrderID, pointer: true}}

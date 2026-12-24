@@ -191,3 +191,7 @@ make migrate-down     # roll back the last migration (local dev only)
 ```
 
 The application performs a fail-fast check at startup and refuses to run if the database schema is older than the embedded migrations.
+
+Store queries live in `internal/store/query.sql`, and [sqlc](https://sqlc.dev) generates `internal/store/db`
+from them and the migrations.  
+Run `make sqlc` after changing either, `make lint` fails when the generated code is stale.

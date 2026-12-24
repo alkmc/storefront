@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/alkmc/storefront/internal/domain"
-	"github.com/jackc/pgx/v5"
+	"github.com/alkmc/storefront/internal/store/db"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -30,6 +30,7 @@ const (
 
 type Postgres struct {
 	pool           *pgxpool.Pool
+	queries        *db.Queries
 	idempotencyTTL time.Duration
 	log            *slog.Logger
 }
@@ -37,7 +38,7 @@ type Postgres struct {
 // NewPostgres wraps an open connection pool in a Postgres store.
 // idempotencyTTL is how long a stored order-creation result stays replayable.
 func NewPostgres(pool *pgxpool.Pool, idempotencyTTL time.Duration, log *slog.Logger) *Postgres {
-	return new(Postgres{pool: pool, idempotencyTTL: idempotencyTTL, log: log})
+	return new(Postgres{pool: pool, queries: db.New(pool), idempotencyTTL: idempotencyTTL, log: log})
 }
 
 func (pg *Postgres) Ping(ctx context.Context) error {
@@ -45,7 +46,7 @@ func (pg *Postgres) Ping(ctx context.Context) error {
 }
 
 // withTx runs fn in a transaction and maps its error so no raw DB error leaks.
-func (pg *Postgres) withTx(ctx context.Context, fn func(pgx.Tx) error) error {
+func (pg *Postgres) withTx(ctx context.Context, fn func(*db.Queries) error) error {
 	tx, err := pg.pool.Begin(ctx)
 	if err != nil {
 		return mapDBError(err)
@@ -54,7 +55,7 @@ func (pg *Postgres) withTx(ctx context.Context, fn func(pgx.Tx) error) error {
 		_ = tx.Rollback(ctx)
 	}()
 
-	if err := fn(tx); err != nil {
+	if err := fn(pg.queries.WithTx(tx)); err != nil {
 		return mapDBError(err)
 	}
 	return mapDBError(tx.Commit(ctx))

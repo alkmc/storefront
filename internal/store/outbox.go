@@ -9,26 +9,22 @@ import (
 	"time"
 
 	"github.com/alkmc/storefront/internal/event"
-	"github.com/jackc/pgx/v5"
+	"github.com/alkmc/storefront/internal/store/db"
 )
 
-// finalizeTimeout lets a stopping relay still record what it published.
-const finalizeTimeout = 5 * time.Second
+const (
+	// OutboxChannel is the LISTEN/NOTIFY channel that wakes the outbox relay.
+	OutboxChannel = "outbox_wakeup"
 
-type (
-	// outboxRow is a pending event awaiting publication.
-	outboxRow struct {
-		id        int64
-		attempts  int32
-		createdAt time.Time
-		record    event.Record
-	}
-	// failedRow pairs a row with the publish error that prevented its delivery.
-	failedRow struct {
-		row outboxRow
-		err error
-	}
+	// finalizeTimeout lets a stopping relay still record what it published.
+	finalizeTimeout = 5 * time.Second
 )
+
+// failedRow pairs a row with the publish error that prevented its delivery.
+type failedRow struct {
+	row db.ClaimOutboxRow
+	err error
+}
 
 // DrainBatch claims, publishes, and settles due outbox rows in one tx, the row locks are the claim.
 // The bool reports a full claim, meaning more rows are likely waiting.
@@ -45,7 +41,8 @@ func (pg *Postgres) DrainBatch(
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 	}()
 
-	batch, err := claimOutbox(ctx, tx, batchSize)
+	q := pg.queries.WithTx(tx)
+	batch, err := claimOutbox(ctx, q, batchSize)
 	if err != nil || len(batch) == 0 {
 		return 0, false, err
 	}
@@ -56,13 +53,13 @@ func (pg *Postgres) DrainBatch(
 	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
 	defer cancel()
 
-	if err := deleteOutbox(finalizeCtx, tx, sent); err != nil {
+	if err := deleteOutbox(finalizeCtx, q, sent); err != nil {
 		return 0, false, err
 	}
-	if err := bumpAttempts(finalizeCtx, tx, rowIDs(retry)); err != nil {
+	if err := bumpAttempts(finalizeCtx, q, rowIDs(retry)); err != nil {
 		return 0, false, err
 	}
-	if err := deadLetter(finalizeCtx, tx, dead); err != nil {
+	if err := deadLetter(finalizeCtx, q, dead); err != nil {
 		return 0, false, err
 	}
 	if err := tx.Commit(finalizeCtx); err != nil {
@@ -76,54 +73,40 @@ func (pg *Postgres) DrainBatch(
 }
 
 // insertOutbox stores one pending event and schedules a relay wakeup within the caller's tx.
-func insertOutbox(ctx context.Context, tx pgx.Tx, e event.Event) error {
+func insertOutbox(ctx context.Context, q *db.Queries, e event.Event) error {
 	payload, err := json.Marshal(e)
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
 	}
-	if _, err := tx.Exec(ctx, queryInsertOutbox, e.EventID, e.Type, payload); err != nil {
+	if err := q.InsertOutbox(ctx, db.InsertOutboxParams{
+		MessageID: e.EventID, EventType: e.Type, Payload: payload,
+	}); err != nil {
 		return fmt.Errorf("insert outbox: %w", err)
 	}
 	// NOTIFY is delivered only after commit, so the relay always wakes to a visible row.
-	if _, err := tx.Exec(ctx, queryNotifyOutbox); err != nil {
+	if err := q.NotifyOutbox(ctx, OutboxChannel); err != nil {
 		return fmt.Errorf("notify outbox: %w", err)
 	}
 	return nil
 }
 
 // claimOutbox locks and returns up to n due rows, skipping rows another relay holds.
-func claimOutbox(ctx context.Context, tx pgx.Tx, n int) ([]outboxRow, error) {
-	rows, err := tx.Query(ctx, queryClaimOutbox, n)
+func claimOutbox(ctx context.Context, q *db.Queries, n int) ([]db.ClaimOutboxRow, error) {
+	rows, err := q.ClaimOutbox(ctx, int64(n))
 	if err != nil {
 		return nil, fmt.Errorf("outbox claim: %w", err)
 	}
-	defer rows.Close()
-
-	var batch []outboxRow
-	for rows.Next() {
-		var row outboxRow
-		if err := rows.Scan(
-			&row.id, &row.record.MessageID, &row.record.Type,
-			&row.record.Payload, &row.attempts, &row.createdAt,
-		); err != nil {
-			return nil, fmt.Errorf("outbox scan: %w", err)
-		}
-		batch = append(batch, row)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("outbox rows: %w", err)
-	}
-	return batch, nil
+	return rows, nil
 }
 
 // publishBatch publishes rows in order, only a transient failure stops the batch (keeps the tx short).
 func publishBatch(
-	ctx context.Context, batch []outboxRow, publish func(context.Context, event.Record) error,
+	ctx context.Context, batch []db.ClaimOutboxRow, publish func(context.Context, event.Record) error,
 ) (sent []int64, failed []failedRow) {
 	for _, row := range batch {
-		err := publish(ctx, row.record)
+		err := publish(ctx, event.Record{MessageID: row.MessageID, Type: row.EventType, Payload: row.Payload})
 		if err == nil {
-			sent = append(sent, row.id)
+			sent = append(sent, row.ID)
 			continue
 		}
 		failed = append(failed, failedRow{row: row, err: err})
@@ -140,7 +123,7 @@ func classifyFailures(failed []failedRow, maxAttempts int) (retry, dead []failed
 		switch {
 		case !errors.Is(f.err, event.ErrUndeliverable):
 			transient = f.err
-		case int(f.row.attempts)+1 >= maxAttempts:
+		case int(f.row.Attempts)+1 >= maxAttempts:
 			dead = append(dead, f)
 		default:
 			retry = append(retry, f)
@@ -168,9 +151,9 @@ func (pg *Postgres) logDeadLetters(ctx context.Context, rows []failedRow, maxAtt
 // failureAttrs carries what an operator needs to find the event and judge its replay.
 func failureAttrs(f failedRow, maxAttempts int) []slog.Attr {
 	return []slog.Attr{
-		slog.String("message_id", f.row.record.MessageID.String()),
-		slog.String("event_type", f.row.record.Type),
-		slog.Int("attempts", int(f.row.attempts)+1),
+		slog.String("message_id", f.row.MessageID.String()),
+		slog.String("event_type", f.row.EventType),
+		slog.Int("attempts", int(f.row.Attempts)+1),
 		slog.Int("max_attempts", maxAttempts),
 		slog.Any("error", f.err),
 	}
@@ -180,46 +163,50 @@ func failureAttrs(f failedRow, maxAttempts int) []slog.Attr {
 func rowIDs(rows []failedRow) []int64 {
 	ids := make([]int64, len(rows))
 	for i, f := range rows {
-		ids[i] = f.row.id
+		ids[i] = f.row.ID
 	}
 	return ids
 }
 
 // deleteOutbox removes the published rows.
-func deleteOutbox(ctx context.Context, tx pgx.Tx, ids []int64) error {
+func deleteOutbox(ctx context.Context, q *db.Queries, ids []int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, queryDeleteOutbox, ids); err != nil {
+	if err := q.DeleteOutbox(ctx, ids); err != nil {
 		return fmt.Errorf("outbox delete: %w", err)
 	}
 	return nil
 }
 
 // bumpAttempts backs off the next retry exponentially and increments the counter.
-func bumpAttempts(ctx context.Context, tx pgx.Tx, ids []int64) error {
+func bumpAttempts(ctx context.Context, q *db.Queries, ids []int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, queryBumpOutbox, ids); err != nil {
+	if err := q.BumpOutbox(ctx, ids); err != nil {
 		return fmt.Errorf("outbox attempts: %w", err)
 	}
 	return nil
 }
 
 // deadLetter moves poison rows to outbox_dead and removes them from outbox.
-func deadLetter(ctx context.Context, tx pgx.Tx, rows []failedRow) error {
+func deadLetter(ctx context.Context, q *db.Queries, rows []failedRow) error {
 	ids := make([]int64, 0, len(rows))
 	for _, f := range rows {
 		r := f.row
-		if _, err := tx.Exec(
-			ctx, queryDeadOutbox,
-			r.id, r.record.MessageID, r.record.Type, r.record.Payload,
-			r.attempts+1, r.createdAt, f.err.Error(),
-		); err != nil {
+		if err := q.InsertDeadOutbox(ctx, db.InsertDeadOutboxParams{
+			ID:        r.ID,
+			MessageID: r.MessageID,
+			EventType: r.EventType,
+			Payload:   r.Payload,
+			Attempts:  r.Attempts + 1,
+			CreatedAt: r.CreatedAt,
+			LastError: f.err.Error(),
+		}); err != nil {
 			return fmt.Errorf("outbox dead-letter: %w", err)
 		}
-		ids = append(ids, r.id)
+		ids = append(ids, r.ID)
 	}
-	return deleteOutbox(ctx, tx, ids)
+	return deleteOutbox(ctx, q, ids)
 }
