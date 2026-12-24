@@ -341,7 +341,7 @@ func seedOutboxRows(t *testing.T, repo *Postgres, eventTypes ...string) {
 	t.Helper()
 	for i, typ := range eventTypes {
 		if err := repo.queries.InsertOutbox(t.Context(), db.InsertOutboxParams{
-			MessageID: uuid.NewV7(), EventType: typ, Payload: []byte(`{}`),
+			MessageID: uuid.NewV7(), EventType: typ, Payload: []byte(`{}`), Channel: OutboxChannel,
 		}); err != nil {
 			t.Fatalf("seed outbox row %d: %v", i, err)
 		}

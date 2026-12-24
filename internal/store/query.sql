@@ -42,10 +42,10 @@ RETURNING *;
 SELECT EXISTS(SELECT 1 FROM products WHERE id = $1);
 
 -- name: InsertOutbox :exec
-INSERT INTO outbox (message_id, event_type, payload)
-VALUES ($1, $2, $3);
-
--- name: NotifyOutbox :exec
+WITH inserted AS (
+    INSERT INTO outbox (message_id, event_type, payload)
+    VALUES (@message_id, @event_type, @payload)
+)
 SELECT pg_notify(@channel::text, '');
 
 -- name: ClaimOutbox :many

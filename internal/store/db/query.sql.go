@@ -260,18 +260,27 @@ func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) (time.
 }
 
 const insertOutbox = `-- name: InsertOutbox :exec
-INSERT INTO outbox (message_id, event_type, payload)
-VALUES ($1, $2, $3)
+WITH inserted AS (
+    INSERT INTO outbox (message_id, event_type, payload)
+    VALUES ($1, $2, $3)
+)
+SELECT pg_notify($4::text, '')
 `
 
 type InsertOutboxParams struct {
 	MessageID uuid.UUID
 	EventType string
 	Payload   []byte
+	Channel   string
 }
 
 func (q *Queries) InsertOutbox(ctx context.Context, arg InsertOutboxParams) error {
-	_, err := q.db.Exec(ctx, insertOutbox, arg.MessageID, arg.EventType, arg.Payload)
+	_, err := q.db.Exec(ctx, insertOutbox,
+		arg.MessageID,
+		arg.EventType,
+		arg.Payload,
+		arg.Channel,
+	)
 	return err
 }
 
@@ -474,15 +483,6 @@ func (q *Queries) ListProductsAfter(ctx context.Context, arg ListProductsAfterPa
 		return nil, err
 	}
 	return items, nil
-}
-
-const notifyOutbox = `-- name: NotifyOutbox :exec
-SELECT pg_notify($1::text, '')
-`
-
-func (q *Queries) NotifyOutbox(ctx context.Context, channel string) error {
-	_, err := q.db.Exec(ctx, notifyOutbox, channel)
-	return err
 }
 
 const productExists = `-- name: ProductExists :one

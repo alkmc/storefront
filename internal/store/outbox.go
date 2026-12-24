@@ -72,20 +72,16 @@ func (pg *Postgres) DrainBatch(
 	return len(sent), len(batch) == batchSize, transientErr
 }
 
-// insertOutbox stores one pending event and schedules a relay wakeup within the caller's tx.
+// insertOutbox stores one pending event and wakes the relay once the caller's tx commits.
 func insertOutbox(ctx context.Context, q *db.Queries, e event.Event) error {
 	payload, err := json.Marshal(e)
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
 	}
 	if err := q.InsertOutbox(ctx, db.InsertOutboxParams{
-		MessageID: e.EventID, EventType: e.Type, Payload: payload,
+		MessageID: e.EventID, EventType: e.Type, Payload: payload, Channel: OutboxChannel,
 	}); err != nil {
 		return fmt.Errorf("insert outbox: %w", err)
-	}
-	// NOTIFY is delivered only after commit, so the relay always wakes to a visible row.
-	if err := q.NotifyOutbox(ctx, OutboxChannel); err != nil {
-		return fmt.Errorf("notify outbox: %w", err)
 	}
 	return nil
 }
