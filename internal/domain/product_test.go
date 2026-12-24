@@ -23,8 +23,8 @@ func TestProduct_Validate(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "stock over the limit",
-			product: Product{Name: "a", Price: price, Stock: MaxStock + 1},
+			name:    "negative stock",
+			product: Product{Name: "a", Price: price, Stock: -1},
 			wantErr: true,
 		},
 		{

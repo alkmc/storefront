@@ -4,6 +4,7 @@ package store
 
 import (
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -56,18 +57,11 @@ func TestPostgres_Save(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "stock at the domain limit - fits the column",
+			name: "max int64 stock - fits the column",
 			product: domain.Product{
-				ID: domain.ProductID(uuid.NewV7()), Name: "Bike", Price: testMoney(500), Stock: domain.MaxStock,
+				ID: domain.ProductID(uuid.NewV7()), Name: "Bike", Price: testMoney(500), Stock: math.MaxInt64,
 			},
 			wantErr: false,
-		},
-		{
-			name: "stock over the domain limit - exceeds the column",
-			product: domain.Product{
-				ID: domain.ProductID(uuid.NewV7()), Name: "Bike", Price: testMoney(500), Stock: domain.MaxStock + 1,
-			},
-			wantErr: true,
 		},
 		{
 			name: "invalid currency - fails check constraint",

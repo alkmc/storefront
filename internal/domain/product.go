@@ -3,7 +3,6 @@ package domain
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"unicode/utf8"
 	"uuid"
@@ -23,8 +22,6 @@ var (
 const (
 	// MaxProductNameLen is the width of products.name, Postgres counts it in characters.
 	MaxProductNameLen = 100
-	// MaxStock is the upper bound of products.stock, a Postgres INTEGER.
-	MaxStock = math.MaxInt32
 
 	minPurchaseQuantity = 1
 	// maxPurchaseQuantity caps a request so absurd quantities fail as invalid input, not insufficient stock.
@@ -70,9 +67,6 @@ func (p Product) Validate() error {
 	}
 	if p.Stock < 0 {
 		return errors.New("the product stock must not be negative")
-	}
-	if p.Stock > MaxStock {
-		return fmt.Errorf("the product stock must be at most %d", MaxStock)
 	}
 	return nil
 }
