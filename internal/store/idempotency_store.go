@@ -13,7 +13,10 @@ import (
 // PurgeIdempotencyKeys deletes rows past their TTL and returns the count.
 func (pg *Postgres) PurgeIdempotencyKeys(ctx context.Context) (int64, error) {
 	n, err := pg.queries.PurgeIdempotencyKeys(ctx)
-	return n, mapDBError(err)
+	if err != nil {
+		return 0, mapDBError(err)
+	}
+	return n, nil
 }
 
 // createOrderIdempotent claims the key before the decrement so a duplicate replays instead of buying twice.

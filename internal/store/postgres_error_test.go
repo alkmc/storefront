@@ -17,11 +17,6 @@ func TestMapDBError(t *testing.T) {
 		wantUnavailable bool
 	}{
 		{
-			name:            "nil",
-			err:             nil,
-			wantUnavailable: false,
-		},
-		{
 			name:            "context canceled",
 			err:             context.Canceled,
 			wantUnavailable: false,
@@ -75,7 +70,7 @@ func TestMapDBError(t *testing.T) {
 			if gotUnavail != tt.wantUnavailable {
 				t.Fatalf("mapDBError(%v): got unavailable=%v, want %v", tt.err, gotUnavail, tt.wantUnavailable)
 			}
-			if tt.err != nil && !errors.Is(got, tt.err) {
+			if !errors.Is(got, tt.err) {
 				t.Errorf("original error not preserved in chain: %v", got)
 			}
 		})

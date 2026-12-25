@@ -490,15 +490,17 @@ func TestPostgres_CreateOrder_OversellInvariant(t *testing.T) {
 	for range concurrentBuyers {
 		wg.Go(func() {
 			<-start
-			_, _, err := repo.CreateOrder(ctx, testOrder(uuid.NewV7(), id, 1), freshIdem())
-			switch {
-			case err == nil:
-				successes.Add(1)
-			case errors.Is(err, domain.ErrInsufficientStock):
+			if _, _, err := repo.CreateOrder(
+				ctx, testOrder(uuid.NewV7(), id, 1), freshIdem(),
+			); err != nil {
+				if !errors.Is(err, domain.ErrInsufficientStock) {
+					t.Errorf("unexpected purchase error: %v", err)
+					return
+				}
 				insufficient.Add(1)
-			default:
-				t.Errorf("unexpected purchase error: %v", err)
+				return
 			}
+			successes.Add(1)
 		})
 	}
 	close(start)

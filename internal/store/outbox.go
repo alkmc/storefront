@@ -100,15 +100,15 @@ func publishBatch(
 	ctx context.Context, batch []db.ClaimOutboxRow, publish func(context.Context, event.Record) error,
 ) (sent []int64, failed []failedRow) {
 	for _, row := range batch {
-		err := publish(ctx, event.Record{MessageID: row.MessageID, Type: row.EventType, Payload: row.Payload})
-		if err == nil {
-			sent = append(sent, row.ID)
+		rec := event.Record{MessageID: row.MessageID, Type: row.EventType, Payload: row.Payload}
+		if err := publish(ctx, rec); err != nil {
+			failed = append(failed, failedRow{row: row, err: err})
+			if !errors.Is(err, event.ErrUndeliverable) {
+				break
+			}
 			continue
 		}
-		failed = append(failed, failedRow{row: row, err: err})
-		if !errors.Is(err, event.ErrUndeliverable) {
-			break
-		}
+		sent = append(sent, row.ID)
 	}
 	return sent, failed
 }

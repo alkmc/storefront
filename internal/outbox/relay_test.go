@@ -14,7 +14,10 @@ import (
 // epsilon is the timing slack used to pin exact backoff deadlines.
 const epsilon = 100 * time.Millisecond
 
-var errDrain = errors.New("drain failed")
+var (
+	errDrain = errors.New("drain failed")
+	noLog    = slog.New(slog.DiscardHandler)
+)
 
 func TestRelay(t *testing.T) {
 	t.Run("StandardPolling", func(t *testing.T) {
@@ -203,7 +206,7 @@ func TestRelay(t *testing.T) {
 			done := make(chan error, 1)
 
 			fl := &fakeListener{wake: make(chan struct{})}
-			r := New(fd, fl, &fakePublisher{}, cfg, slog.New(slog.DiscardHandler))
+			r := New(fd, fl, &fakePublisher{}, cfg, noLog)
 			go func() {
 				done <- r.Run(ctx)
 			}()
@@ -260,7 +263,7 @@ func runRelay(
 		fl.wake = make(chan struct{})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		r := New(fd, fl, pub, cfg, slog.New(slog.DiscardHandler))
+		r := New(fd, fl, pub, cfg, noLog)
 		go func() { _ = r.Run(ctx) }()
 		body(t)
 	})

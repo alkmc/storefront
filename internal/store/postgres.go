@@ -58,13 +58,15 @@ func (pg *Postgres) withTx(ctx context.Context, fn func(*db.Queries) error) erro
 	if err := fn(pg.queries.WithTx(tx)); err != nil {
 		return mapDBError(err)
 	}
-	return mapDBError(tx.Commit(ctx))
+	if err := tx.Commit(ctx); err != nil {
+		return mapDBError(err)
+	}
+	return nil
 }
 
 // mapDBError tags connection-class failures as domain.ErrUnavailable.
 func mapDBError(err error) error {
-	if err == nil ||
-		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {

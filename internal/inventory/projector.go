@@ -31,7 +31,7 @@ func NewProjector(pool *pgxpool.Pool) *Projector {
 
 // Apply records the event id and updates the projection in one statement, so both commit or neither does.
 func (p *Projector) Apply(ctx context.Context, e event.Event) error {
-	return applyErr(p.queries.ApplyEvent(ctx,
+	if err := p.queries.ApplyEvent(ctx,
 		db.ApplyEventParams{
 			EventID:   e.EventID,
 			ProductID: e.ProductID,
@@ -39,20 +39,18 @@ func (p *Projector) Apply(ctx context.Context, e event.Event) error {
 			Stock:     e.Stock,
 			Quantity:  e.Quantity,
 			Deleted:   e.Type == event.TypeDeleted,
-		}))
+		}); err != nil {
+		if isDataError(err) {
+			return fmt.Errorf("%w: apply event: %w", event.ErrUnprocessable, err)
+		}
+		return fmt.Errorf("apply event: %w", err)
+	}
+	return nil
 }
 
-// applyErr marks failures caused by the event's own data as unprocessable and leaves the rest retryable.
-func applyErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && isDataError(pgErr.Code) {
-		return fmt.Errorf("%w: apply event: %w", event.ErrUnprocessable, err)
-	}
-	return fmt.Errorf("apply event: %w", err)
-}
-
-func isDataError(code string) bool {
-	return strings.HasPrefix(code, classDataException) || strings.HasPrefix(code, classIntegrityConstraint)
+// isDataError reports a failure that no retry can fix.
+func isDataError(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && (strings.HasPrefix(pgErr.Code, classDataException) ||
+		strings.HasPrefix(pgErr.Code, classIntegrityConstraint))
 }

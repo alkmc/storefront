@@ -22,6 +22,8 @@ const (
 	cancelRaceRuns = 200
 )
 
+var noLog = slog.New(slog.DiscardHandler)
+
 func TestServer_Reflection(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -42,7 +44,7 @@ func TestServer_Reflection(t *testing.T) {
 				ServerCfg{RequestTimeout: testRequestTimeout, Reflection: tc.enabled},
 				stubProcessor{},
 				auth.NewVerifier(testJWTSecret),
-				slog.New(slog.DiscardHandler),
+				noLog,
 			)
 			if err != nil {
 				t.Fatalf("NewServer: %v", err)
@@ -56,7 +58,7 @@ func TestServer_Reflection(t *testing.T) {
 }
 
 func TestNewServer_RequiresRequestTimeout(t *testing.T) {
-	if _, err := NewServer(ServerCfg{}, stubProcessor{}, nil, slog.New(slog.DiscardHandler)); err == nil {
+	if _, err := NewServer(ServerCfg{}, stubProcessor{}, nil, noLog); err == nil {
 		t.Fatal("NewServer without RequestTimeout succeeded, want an error")
 	}
 }
@@ -68,12 +70,11 @@ func TestServer_RunCanceledBeforeServe(t *testing.T) {
 		MaxRequestBytes: 1 << 20,
 		ShutdownTimeout: time.Second,
 	}
-	log := slog.New(slog.DiscardHandler)
 
 	for range cancelRaceRuns {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		srv, err := NewServer(cfg, stubProcessor{}, auth.NewVerifier(testJWTSecret), log)
+		srv, err := NewServer(cfg, stubProcessor{}, auth.NewVerifier(testJWTSecret), noLog)
 		if err != nil {
 			t.Fatalf("NewServer: %v", err)
 		}

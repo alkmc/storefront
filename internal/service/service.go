@@ -95,7 +95,9 @@ func (s *Service) loadProduct(ctx context.Context, id domain.ProductID) (domain.
 		p, err := s.store.FindByID(ctx, id)
 		// fill only after a clean Get, because an unread key leaves nothing to fence with
 		if cacheErr == nil {
-			s.fill(ctx, key, p, entry, err)
+			if fillErr := s.fill(ctx, key, p, entry, err); fillErr != nil {
+				s.logger.Warn("cache fill failed", slog.Any("error", fillErr), slog.String("key", key))
+			}
 		}
 		if err != nil {
 			return domain.Product{}, err
@@ -145,19 +147,15 @@ func (s *Service) CreateOrder(
 
 func (s *Service) fill(
 	ctx context.Context, key string, p domain.Product, prev cache.Entry, loadErr error,
-) {
-	var err error
-	switch {
-	case loadErr == nil:
-		err = s.cache.Set(ctx, key, p, prev)
-	case errors.Is(loadErr, domain.ErrNotFound):
-		err = s.cache.SetMissing(ctx, key, prev)
-	default:
-		return
+) error {
+	if loadErr != nil {
+		if errors.Is(loadErr, domain.ErrNotFound) {
+			return s.cache.SetMissing(ctx, key, prev)
+		}
+		return nil
 	}
-	if err != nil {
-		s.logger.Warn("cache fill failed", slog.Any("error", err), slog.String("key", key))
-	}
+
+	return s.cache.Set(ctx, key, p, prev)
 }
 
 func (s *Service) invalidate(ctx context.Context, id uuid.UUID) {

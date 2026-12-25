@@ -93,12 +93,14 @@ func (r *Relay) Run(ctx context.Context) error {
 
 // wait blocks on a NOTIFY wakeup, falling back to a plain sleep when waiting fails.
 func (r *Relay) wait(ctx context.Context) error {
-	err := r.listener.Await(ctx, r.cfg.PollInterval)
-	if err == nil || ctx.Err() != nil {
-		return ctx.Err()
+	if err := r.listener.Await(ctx, r.cfg.PollInterval); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		r.log.Error("outbox wakeup failed", slog.Any("error", err))
+		return pause(ctx, r.cfg.PollInterval)
 	}
-	r.log.Error("outbox wakeup failed", slog.Any("error", err))
-	return pause(ctx, r.cfg.PollInterval)
+	return ctx.Err()
 }
 
 // drain connects first, so no claim tx waits on a dial.

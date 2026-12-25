@@ -28,12 +28,13 @@ const (
 	testJWTSecret    = "test-secret"
 )
 
+var noLog = slog.New(slog.DiscardHandler)
+
 func setupTest(t *testing.T) (http.Handler, *stubProcessor) {
 	t.Helper()
-	logger := slog.New(slog.DiscardHandler)
 	proc := new(stubProcessor{})
 
-	h := NewHandler(proc, logger)
+	h := NewHandler(proc, noLog)
 	return bodyLimit(testMaxBodyBytes)(NewMux(h, Auth(auth.NewVerifier(testJWTSecret)))), proc
 }
 
@@ -478,7 +479,7 @@ func TestRouting(t *testing.T) {
 
 func TestAddProduct_BodyTooLarge(t *testing.T) {
 	const limit = 16 // bytes
-	h := NewHandler(new(stubProcessor{}), slog.New(slog.DiscardHandler))
+	h := NewHandler(new(stubProcessor{}), noLog)
 	mux := bodyLimit(limit)(NewMux(h, Auth(auth.NewVerifier(testJWTSecret))))
 
 	body := []byte(`{"name":"a long enough name","price":{"minorAmount":100,"currency":"PLN"}}`)

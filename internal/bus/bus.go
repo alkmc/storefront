@@ -49,16 +49,14 @@ func (p *Publisher) Publish(ctx context.Context, r event.Record) error {
 	if p.client == nil {
 		return errors.New("bus publish: not connected")
 	}
-	err := p.client.ProduceSync(ctx, toMessage(r)).FirstErr()
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, kerr.MessageTooLarge):
-		return fmt.Errorf("%w: bus publish: %w", event.ErrUndeliverable, err)
+	if err := p.client.ProduceSync(ctx, toMessage(r)).FirstErr(); err != nil {
+		if errors.Is(err, kerr.MessageTooLarge) {
+			return fmt.Errorf("%w: bus publish: %w", event.ErrUndeliverable, err)
+		}
+		p.Close()
+		return fmt.Errorf("bus publish: %w", err)
 	}
-	p.Close()
-
-	return fmt.Errorf("bus publish: %w", err)
+	return nil
 }
 
 // Close drops the client, so the next Connect redials.
