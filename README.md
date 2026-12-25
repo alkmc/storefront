@@ -14,16 +14,16 @@ I kept the features simple and spent the time on what usually goes wrong in this
 
 * Never sells more than is in stock, even when orders come in at the same time
 * Lets clients safely retry an order without placing it twice
-* Publishes events to RabbitMQ through a transactional outbox, so a broker outage doesn't lose them
+* Publishes events to Kafka through a transactional outbox, so a broker outage doesn't lose them
 * Caches products in Valkey, but keeps working without it
 * Only lets users see their own orders
 
-Integration tests use Testcontainers to run against PostgreSQL, Valkey and RabbitMQ, not mocks.
+Integration tests use Testcontainers to run against PostgreSQL, Valkey and Kafka, not mocks.
 Run the unit tests with `make test`, or everything with `make integration`.
 
 ## Built with
 
-Go, PostgreSQL, Valkey, RabbitMQ, gRPC
+Go, PostgreSQL, Valkey, Kafka, gRPC
 
 ## Running it
 

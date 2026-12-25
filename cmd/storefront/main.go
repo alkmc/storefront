@@ -25,12 +25,8 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-const (
-	// brokerCloseTimeout keeps closing the RabbitMQ connection within the stop grace period.
-	brokerCloseTimeout = 5 * time.Second
-	// httpIdleTimeout closes idle keep-alive connections so they don't hold server resources.
-	httpIdleTimeout = 60 * time.Second
-)
+// httpIdleTimeout closes idle keep-alive connections so they don't hold server resources.
+const httpIdleTimeout = 60 * time.Second
 
 func main() {
 	if err := run(); err != nil {
@@ -76,8 +72,8 @@ func run() error {
 		logger.Info("connection to valkey closed")
 	}()
 
-	pub := bus.NewPublisher(cfg.RabbitMQ.URL())
-	defer closeWithTimeout(ctx, brokerCloseTimeout, "rabbitmq", pub.Close, logger)
+	pub := bus.NewPublisher(cfg.Kafka.Brokers)
+	defer pub.Close()
 
 	repo := store.NewPostgres(pool, cfg.Idempotency.TTL, logger)
 
@@ -225,17 +221,4 @@ func openValkey(cfg config.Valkey, l *slog.Logger) (valkey.Client, error) {
 	}
 	l.Info("successfully connected to valkey")
 	return client, nil
-}
-
-// closeWithTimeout closes a resource with a fresh timeout detached from the canceled run context.
-func closeWithTimeout(
-	ctx context.Context, d time.Duration, name string, closeFn func(context.Context) error, l *slog.Logger,
-) {
-	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d)
-	defer cancel()
-	if err := closeFn(closeCtx); err != nil {
-		l.Warn("close failed", slog.String("resource", name), slog.Any("error", err))
-		return
-	}
-	l.Info("closed", slog.String("resource", name))
 }

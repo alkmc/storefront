@@ -1,147 +1,91 @@
-// Package bus publishes outbox records to the message broker.
+// Package bus publishes outbox records to Kafka.
 package bus
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/alkmc/storefront/internal/event"
-	"github.com/rabbitmq/rabbitmq-amqp-go-client/pkg/rabbitmqamqp"
+	"github.com/twmb/franz-go/pkg/kerr"
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
-const (
-	// Exchange is the topic exchange that carries product events.
-	Exchange = "storefront.product"
+// metadataMinAge lets a failed publish time out promptly, because the client's default holds it for up to 5s.
+const metadataMinAge = 100 * time.Millisecond
 
-	// condNotFound is the AMQP 1.0 error condition for a missing entity.
-	condNotFound = "amqp:not-found"
-)
-
-// Publisher emits outbox records to a RabbitMQ topic exchange.
+// Publisher emits outbox records to the product topic.
 type Publisher struct {
-	env  *rabbitmqamqp.Environment
-	conn *rabbitmqamqp.AmqpConnection
-	pub  *rabbitmqamqp.Publisher
+	brokers []string
+	client  *kgo.Client
 }
 
 // NewPublisher returns a Publisher that dials on Connect, so startup does not wait for the broker.
-func NewPublisher(url string) *Publisher {
-	return new(Publisher{env: rabbitmqamqp.NewEnvironment(url, &rabbitmqamqp.AmqpConnOptions{
-		RecoveryConfiguration: &rabbitmqamqp.RecoveryConfiguration{
-			ActiveRecovery:           true,
-			BackOffReconnectInterval: 5 * time.Second,
-			MaxReconnectAttempts:     math.MaxInt,
-		},
-		TopologyRecoveryOptions: rabbitmqamqp.TopologyRecoveryAllEnabled,
-	})})
+func NewPublisher(brokers []string) *Publisher {
+	return new(Publisher{brokers: brokers})
 }
 
-// Connect redials and redeclares the exchange unless the connection is alive, releasing a dead one first.
+// Connect opens a client and ensures the topic exists, unless a previous client is still in use.
 func (p *Publisher) Connect(ctx context.Context) error {
-	if p.alive() {
+	if p.client != nil {
 		return nil
 	}
-	_ = p.Close(ctx)
-	conn, err := p.env.NewConnection(ctx)
+	client, err := newProducer(p.brokers)
 	if err != nil {
 		return fmt.Errorf("bus connect: %w", err)
 	}
-	pub, err := openPublisher(ctx, conn)
-	if err != nil {
-		_ = conn.Close(ctx)
-		return err
+	if err := ensureTopic(ctx, client); err != nil {
+		client.Close()
+		return fmt.Errorf("bus connect: %w", err)
 	}
-	p.conn, p.pub = conn, pub
+	p.client = client
 
 	return nil
 }
 
-// Publish emits the record's payload and blocks until the broker settles it.
+// Publish fails an oversized record as poison and drops the client on anything else, so Connect starts anew.
 func (p *Publisher) Publish(ctx context.Context, r event.Record) error {
-	if p.pub == nil {
+	if p.client == nil {
 		return errors.New("bus publish: not connected")
 	}
-	msg, err := rabbitmqamqp.NewMessageWithAddress(
-		r.Payload,
-		&rabbitmqamqp.ExchangeAddress{Exchange: Exchange, Key: r.Type},
-	)
-	if err != nil {
-		return fmt.Errorf("%w: bus address: %w", event.ErrUndeliverable, err)
-	}
-	msg.Properties.MessageID = r.MessageID.String()
-
-	res, err := p.pub.Publish(ctx, msg)
-	if err != nil {
-		return fmt.Errorf("bus publish: %w", err)
-	}
-	if exchangeMissing(res.Outcome) {
-		_ = p.Close(ctx)
-	}
-
-	return outcomeErr(res.Outcome)
-}
-
-// Close closes and drops the connection and its publisher, so the next Connect redials.
-func (p *Publisher) Close(ctx context.Context) error {
-	if p.conn == nil {
+	err := p.client.ProduceSync(ctx, toMessage(r)).FirstErr()
+	switch {
+	case err == nil:
 		return nil
+	case errors.Is(err, kerr.MessageTooLarge):
+		return fmt.Errorf("%w: bus publish: %w", event.ErrUndeliverable, err)
 	}
-	err := p.conn.Close(ctx)
-	p.conn, p.pub = nil, nil
-	if err != nil {
-		return fmt.Errorf("bus close: %w", err)
-	}
+	p.Close()
 
-	return nil
+	return fmt.Errorf("bus publish: %w", err)
 }
 
-// alive reports whether the connection is open or still recovering on its own.
-func (p *Publisher) alive() bool {
-	if p.conn == nil {
-		return false
+// Close drops the client, so the next Connect redials.
+func (p *Publisher) Close() {
+	if p.client == nil {
+		return
 	}
-	_, closed := p.conn.State().(*rabbitmqamqp.StateClosed)
-
-	return !closed
+	p.client.Close()
+	p.client = nil
 }
 
-// exchangeMissing reports a missing exchange, which a fresh connection can redeclare.
-func exchangeMissing(outcome rabbitmqamqp.DeliveryState) bool {
-	rejected, ok := outcome.(*rabbitmqamqp.StateRejected)
-	return ok && rejected.Error != nil && rejected.Error.Condition == condNotFound
-}
-
-// openPublisher declares the topic exchange and opens a publisher on conn.
-func openPublisher(ctx context.Context, conn *rabbitmqamqp.AmqpConnection,
-) (*rabbitmqamqp.Publisher, error) {
-	if _, err := conn.Management().DeclareExchange(
-		ctx, &rabbitmqamqp.TopicExchangeSpecification{Name: Exchange},
-	); err != nil {
-		return nil, fmt.Errorf("bus declare exchange: %w", err)
-	}
-	var (
-		anonymousTarget rabbitmqamqp.ITargetAddress
-		defaultOptions  rabbitmqamqp.IPublisherOptions
+// newProducer allows cancellation, which bounds a publish to a hung broker but can duplicate the record.
+func newProducer(brokers []string) (*kgo.Client, error) {
+	return kgo.NewClient(
+		kgo.SeedBrokers(brokers...),
+		kgo.DefaultProduceTopic(Topic),
+		kgo.MetadataMinAge(metadataMinAge),
+		kgo.AllowIdempotentProduceCancellation(),
 	)
-	pub, err := conn.NewPublisher(ctx, anonymousTarget, defaultOptions)
-	if err != nil {
-		return nil, fmt.Errorf("bus new publisher: %w", err)
-	}
-
-	return pub, nil
 }
 
-// outcomeErr accepts a release (no queue bound yet) and retries a rejection, which comes from broker state.
-func outcomeErr(outcome rabbitmqamqp.DeliveryState) error {
-	switch o := outcome.(type) {
-	case *rabbitmqamqp.StateAccepted, *rabbitmqamqp.StateReleased:
-		return nil
-	case *rabbitmqamqp.StateRejected:
-		return fmt.Errorf("bus publish: rejected: %w", o.Error)
-	default:
-		return fmt.Errorf("%w: bus publish not accepted (%T)", event.ErrUndeliverable, outcome)
+func toMessage(r event.Record) *kgo.Record {
+	return &kgo.Record{
+		Value: r.Payload,
+		Headers: []kgo.RecordHeader{
+			{Key: headerMessageID, Value: []byte(r.MessageID.String())},
+			{Key: headerEventType, Value: []byte(r.Type)},
+		},
 	}
 }

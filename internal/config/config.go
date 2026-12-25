@@ -19,7 +19,7 @@ type (
 		GRPC            GRPC
 		Postgres        Postgres
 		Valkey          Valkey
-		RabbitMQ        RabbitMQ
+		Kafka           Kafka
 		Outbox          Outbox
 		Service         Service
 		Idempotency     Idempotency
@@ -74,11 +74,8 @@ type (
 		NegTTL   time.Duration `env:"VALKEY_CACHE_NEG_TTL" envDefault:"1m"`
 		Timeout  time.Duration `env:"VALKEY_TIMEOUT" envDefault:"200ms"`
 	}
-	RabbitMQ struct {
-		Host     string `env:"RABBITMQ_HOST,required,notEmpty"`
-		Port     int    `env:"RABBITMQ_PORT,required"`
-		User     string `env:"RABBITMQ_USER,required,notEmpty"`
-		Password Secret `env:"RABBITMQ_PASSWORD,required,unset"`
+	Kafka struct {
+		Brokers []string `env:"KAFKA_BROKERS,required,notEmpty" envSeparator:","`
 	}
 	Outbox struct {
 		BatchSize      int           `env:"OUTBOX_BATCH_SIZE" envDefault:"25"`
@@ -108,17 +105,6 @@ func (g GRPC) Address() string {
 
 func (v Valkey) Address() string {
 	return net.JoinHostPort(v.Host, strconv.Itoa(v.Port))
-}
-
-// URL renders an amqp:// address on the default vhost.
-func (r RabbitMQ) URL() string {
-	u := url.URL{
-		Scheme: "amqp",
-		User:   url.UserPassword(r.User, r.Password.Reveal()),
-		Host:   net.JoinHostPort(r.Host, strconv.Itoa(r.Port)),
-		Path:   "/",
-	}
-	return u.String()
 }
 
 func (p Postgres) DSN() string {

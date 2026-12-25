@@ -11,16 +11,14 @@ import (
 // TestSecretRedaction guards the value receivers, since pointer ones would let fmt and slog print it raw.
 func TestSecretRedaction(t *testing.T) {
 	const (
-		pgPassword       = "pg-password"
-		valkeyPassword   = "valkey-password"
-		rabbitMQPassword = "rabbitmq-password"
-		jwtSecret        = "jwt-secret"
+		pgPassword     = "pg-password"
+		valkeyPassword = "valkey-password"
+		jwtSecret      = "jwt-secret"
 	)
-	plain := []string{pgPassword, valkeyPassword, rabbitMQPassword, jwtSecret}
+	plain := []string{pgPassword, valkeyPassword, jwtSecret}
 	cfg := Config{
 		Postgres: Postgres{Password: pgPassword},
 		Valkey:   Valkey{Password: valkeyPassword},
-		RabbitMQ: RabbitMQ{Password: rabbitMQPassword},
 		Auth:     Auth{JWTSecret: jwtSecret},
 	}
 

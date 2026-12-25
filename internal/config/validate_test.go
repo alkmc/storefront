@@ -422,7 +422,7 @@ func TestConfigValidateAggregates(t *testing.T) {
 // TestLoadRejectsEmptyRequired covers the notEmpty tags, which fail before validate runs.
 func TestLoadRejectsEmptyRequired(t *testing.T) {
 	for _, name := range []string{
-		"PG_HOST", "PG_USER", "PG_DB", "VALKEY_HOST", "RABBITMQ_HOST", "RABBITMQ_USER",
+		"PG_HOST", "PG_USER", "PG_DB", "VALKEY_HOST", "KAFKA_BROKERS",
 	} {
 		t.Run(name, func(t *testing.T) {
 			setRequired(t)
@@ -518,19 +518,16 @@ func defaultConfig(t *testing.T) Config {
 func setRequired(t *testing.T) {
 	t.Helper()
 	required := map[string]string{
-		"PG_HOST":           "postgres",
-		"PG_PORT":           "5432",
-		"PG_USER":           "pguser",
-		"PG_PASSWORD":       "secret",
-		"PG_DB":             "storefront",
-		"VALKEY_HOST":       "valkey",
-		"VALKEY_PORT":       "6379",
-		"VALKEY_PASSWORD":   "secret",
-		"RABBITMQ_HOST":     "rabbitmq",
-		"RABBITMQ_PORT":     "5672",
-		"RABBITMQ_USER":     "guest",
-		"RABBITMQ_PASSWORD": "secret",
-		"AUTH_JWT_SECRET":   strings.Repeat("k", minJWTSecretBytes),
+		"PG_HOST":         "postgres",
+		"PG_PORT":         "5432",
+		"PG_USER":         "pguser",
+		"PG_PASSWORD":     "secret",
+		"PG_DB":           "storefront",
+		"VALKEY_HOST":     "valkey",
+		"VALKEY_PORT":     "6379",
+		"VALKEY_PASSWORD": "secret",
+		"KAFKA_BROKERS":   "kafka:9092",
+		"AUTH_JWT_SECRET": strings.Repeat("k", minJWTSecretBytes),
 	}
 	for k, v := range required {
 		t.Setenv(k, v)
