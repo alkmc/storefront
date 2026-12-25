@@ -8,16 +8,7 @@ import (
 	"time"
 
 	"github.com/alkmc/storefront/internal/domain"
-	"uuid"
 )
-
-type IdempotencyKey struct {
-	UserID      domain.UserID
-	Key         domain.IdempotencyKey
-	RequestHash []byte
-	OrderID     *domain.OrderID
-	ExpiresAt   time.Time
-}
 
 type Order struct {
 	ID             domain.OrderID
@@ -27,27 +18,6 @@ type Order struct {
 	UnitPriceMinor int64
 	Currency       domain.Currency
 	CreatedAt      time.Time
-}
-
-type Outbox struct {
-	ID            int64
-	MessageID     uuid.UUID
-	EventType     string
-	Payload       []byte
-	Attempts      int64
-	NextAttemptAt time.Time
-	CreatedAt     time.Time
-}
-
-type OutboxDead struct {
-	ID        int64
-	MessageID uuid.UUID
-	EventType string
-	Payload   []byte
-	Attempts  int64
-	CreatedAt time.Time
-	DeadAt    time.Time
-	LastError string
 }
 
 type Product struct {

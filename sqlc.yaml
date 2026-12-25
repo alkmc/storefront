@@ -8,6 +8,7 @@ sql:
         package: db
         out: internal/store/db
         sql_package: pgx/v5
+        omit_unused_structs: true
         overrides:
           - {db_type: uuid, go_type: uuid.UUID}
           - {db_type: timestamptz, go_type: time.Time}
@@ -23,3 +24,15 @@ sql:
           - {column: idempotency_keys.user_id, go_type: github.com/alkmc/storefront/internal/domain.UserID}
           - {column: idempotency_keys.key, go_type: github.com/alkmc/storefront/internal/domain.IdempotencyKey}
           - {column: idempotency_keys.order_id, go_type: {import: github.com/alkmc/storefront/internal/domain, type: OrderID, pointer: true}}
+  - engine: postgresql
+    schema: migrations
+    queries: internal/inventory/query.sql
+    gen:
+      go:
+        package: db
+        out: internal/inventory/db
+        sql_package: pgx/v5
+        output_models_import: github.com/alkmc/storefront/internal/inventory/db
+        output_models_emit: false
+        overrides:
+          - {db_type: uuid, go_type: uuid.UUID}
