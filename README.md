@@ -15,6 +15,7 @@ I kept the features simple and spent the time on what usually goes wrong in this
 * Never sells more than is in stock, even when orders come in at the same time
 * Lets clients safely retry an order without placing it twice
 * Publishes events to Kafka through a transactional outbox, so a broker outage doesn't lose them
+* Keeps a separate view of stock and sales up to date from those events, counting each sale once
 * Caches products in Valkey, but keeps working without it
 * Only lets users see their own orders
 
@@ -44,3 +45,9 @@ curl localhost:8080/v1/products
 
 Orders need a token, which you can get with `make token`.
 There are sample requests in [`api/api.rest`](api/api.rest).
+
+## How events flow
+
+Every product change goes from the outbox to Kafka, and a second service, `event-consumer`, builds its own view of
+stock and sales from there. An event may arrive twice or late, but each sale still counts once and old stock never
+replaces newer. Events that can't be processed go to a dead-letter topic.

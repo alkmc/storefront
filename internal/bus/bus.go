@@ -1,4 +1,4 @@
-// Package bus publishes outbox records to Kafka.
+// Package bus carries product events over Kafka.
 package bus
 
 import (
@@ -35,7 +35,7 @@ func (p *Publisher) Connect(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("bus connect: %w", err)
 	}
-	if err := ensureTopic(ctx, client); err != nil {
+	if err := ensureTopic(ctx, client, Topic); err != nil {
 		client.Close()
 		return fmt.Errorf("bus connect: %w", err)
 	}

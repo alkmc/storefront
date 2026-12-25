@@ -458,6 +458,15 @@ func TestLoadPostgresValidates(t *testing.T) {
 	assertRule(t, err, true, "PG_MAX_IDLE_CONNS")
 }
 
+// TestLoadEventConsumerValidates covers the event consumer binary, which skips the server's settings.
+func TestLoadEventConsumerValidates(t *testing.T) {
+	setRequired(t)
+	t.Setenv("PG_CONN_MAX_LIFETIME", "0")
+
+	_, err := LoadEventConsumer()
+	assertRule(t, err, true, "PG_CONN_MAX_LIFETIME")
+}
+
 // TestLoadAuth covers the dev token binary, which holds the signing key to the same bar as the server.
 func TestLoadAuth(t *testing.T) {
 	t.Run("rejects a weak key", func(t *testing.T) {

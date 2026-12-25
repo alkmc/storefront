@@ -20,7 +20,6 @@ import (
 	"github.com/alkmc/storefront/internal/service"
 	"github.com/alkmc/storefront/internal/store"
 	"github.com/alkmc/storefront/migrations"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/valkey-io/valkey-go"
 	"golang.org/x/sync/errgroup"
 )
@@ -53,7 +52,12 @@ func run() error {
 		return err
 	}
 
-	pool, err := openPostgres(ctx, cfg.Postgres)
+	pool, err := pg.Open(ctx, pg.Config{
+		DSN:             cfg.Postgres.DSN(),
+		MaxConns:        cfg.Postgres.MaxOpenConns,
+		MinConns:        cfg.Postgres.MaxIdleConns,
+		MaxConnLifetime: cfg.Postgres.ConnMaxLifetime,
+	})
 	if err != nil {
 		return err
 	}
@@ -180,27 +184,6 @@ func newAPIServer(
 		},
 		l,
 	), nil
-}
-
-// openPostgres opens a pgx connection pool and verifies it with a ping.
-func openPostgres(ctx context.Context, cfg config.Postgres) (*pgxpool.Pool, error) {
-	poolCfg, err := pgxpool.ParseConfig(cfg.DSN())
-	if err != nil {
-		return nil, fmt.Errorf("parse pg config: %w", err)
-	}
-	poolCfg.MaxConns = cfg.MaxOpenConns
-	poolCfg.MinConns = cfg.MaxIdleConns
-	poolCfg.MaxConnLifetime = cfg.ConnMaxLifetime
-
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
-	if err != nil {
-		return nil, fmt.Errorf("create pg pool: %w", err)
-	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("ping pg database: %w", err)
-	}
-	return pool, nil
 }
 
 // openValkey keeps Valkey optional for startup and reads.

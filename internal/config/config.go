@@ -28,6 +28,12 @@ type (
 		RequestTimeout  time.Duration `env:"REQUEST_TIMEOUT" envDefault:"2s"`
 		ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"10s"`
 	}
+	// EventConsumer holds the settings of the event consumer binary.
+	EventConsumer struct {
+		Postgres Postgres
+		Kafka    Kafka
+		Log      Log
+	}
 	GRPC struct {
 		Host            string `env:"GRPC_HOST"`
 		Port            int    `env:"GRPC_PORT" envDefault:"9090"`
@@ -129,6 +135,18 @@ func Load() (Config, error) {
 	}
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// LoadEventConsumer parses only the settings the event consumer needs.
+func LoadEventConsumer() (EventConsumer, error) {
+	cfg, err := env.ParseAs[EventConsumer]()
+	if err != nil {
+		return EventConsumer{}, err
+	}
+	if err := cfg.Postgres.validate(); err != nil {
+		return EventConsumer{}, err
 	}
 	return cfg, nil
 }

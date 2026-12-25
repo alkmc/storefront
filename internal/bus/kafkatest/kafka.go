@@ -18,6 +18,9 @@ import (
 // kafkaImage is Confluent 8.4, which ships the Kafka 4.4 that compose.yaml runs.
 const kafkaImage = "confluentinc/confluent-local:8.4.1"
 
+// brokerDefault leaves the partition count and replication factor to the broker's settings.
+const brokerDefault = -1
+
 // Broker is a single-node cluster reachable at Addr.
 type Broker struct {
 	Addr string
@@ -26,7 +29,14 @@ type Broker struct {
 // Run starts a broker and kills it on cleanup, because the module's start script ignores the stop signal.
 func Run(t *testing.T) *Broker {
 	t.Helper()
-	container, err := kafka.Run(t.Context(), kafkaImage)
+	container, err := kafka.Run(
+		t.Context(),
+		kafkaImage,
+		testcontainers.WithEnv(map[string]string{
+			"KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR": "1",
+			"KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR":            "1",
+		}),
+	)
 	t.Cleanup(func() {
 		if err := testcontainers.TerminateContainer(container, testcontainers.StopTimeout(0)); err != nil {
 			t.Logf("terminate kafka container: %v", err)
@@ -67,6 +77,17 @@ func (b *Broker) First(t *testing.T, topic string, timeout time.Duration) *kgo.R
 		t.Fatalf("consume from %s: %v", topic, err)
 	}
 	return fetches.Records()[0]
+}
+
+// CreateTopic creates the topic with the broker's default settings.
+func (b *Broker) CreateTopic(t *testing.T, topic string) {
+	t.Helper()
+	admin := kadm.NewClient(b.Client(t))
+	if _, err := admin.CreateTopic(
+		t.Context(), brokerDefault, brokerDefault, nil, topic,
+	); err != nil {
+		t.Fatalf("create topic %s: %v", topic, err)
+	}
 }
 
 // DeleteTopic removes the topic with all its records.
