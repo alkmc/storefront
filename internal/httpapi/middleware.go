@@ -156,7 +156,7 @@ func corsPolicy(origins []string, maxAge int) (Middleware, error) {
 	m, err := cors.NewMiddleware(cors.Config{
 		Origins:         origins,
 		Methods:         []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete},
-		RequestHeaders:  []string{"Content-Type", "Authorization"},
+		RequestHeaders:  []string{"Content-Type", "Authorization", headerIdempotencyKey},
 		MaxAgeInSeconds: maxAge,
 	})
 	if err != nil {

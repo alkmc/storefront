@@ -203,22 +203,29 @@ func TestAuth(t *testing.T) {
 	}
 }
 
-func TestCORS_AllowsAuthorizationHeader(t *testing.T) {
-	mw, err := corsPolicy([]string{"https://app.example.com"}, 600)
+// TestCORS_AllowsOrderRequestHeaders lists the headers sorted, as browsers do and the cors library requires.
+func TestCORS_AllowsOrderRequestHeaders(t *testing.T) {
+	const (
+		origin  = "https://app.example.com"
+		headers = "authorization,content-type,idempotency-key"
+	)
+	mw, err := corsPolicy([]string{origin}, 600)
 	if err != nil {
 		t.Fatalf("cors init: %v", err)
 	}
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/v1/orders", nil)
-	req.Header.Set("Origin", "https://app.example.com")
-	req.Header.Set("Access-Control-Request-Method", http.MethodGet)
-	req.Header.Set("Access-Control-Request-Headers", "authorization")
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	req.Header.Set("Access-Control-Request-Headers", headers)
 	rec := httptest.NewRecorder()
 	mw(okHandler()).ServeHTTP(rec, req)
 
-	allowed := strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers"))
-	if !strings.Contains(allowed, "authorization") {
-		t.Errorf("preflight does not allow Authorization: %q", allowed)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("got preflight status %d, want %d", rec.Code, http.StatusNoContent)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Headers"); got != headers {
+		t.Errorf("got allowed headers %q, want %q", got, headers)
 	}
 }
 
