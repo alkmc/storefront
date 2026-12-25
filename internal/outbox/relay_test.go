@@ -1,6 +1,7 @@
 package outbox
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -12,6 +13,8 @@ import (
 
 // epsilon is the timing slack used to pin exact backoff deadlines.
 const epsilon = 100 * time.Millisecond
+
+var errDrain = errors.New("drain failed")
 
 func TestRelay(t *testing.T) {
 	t.Run("StandardPolling", func(t *testing.T) {
@@ -68,48 +71,44 @@ func TestRelay(t *testing.T) {
 	})
 
 	t.Run("ExponentialBackoff", func(t *testing.T) {
-		fd := &fakeDrainer{
-			errs: []error{errors.New("drain error"), errors.New("drain error"), nil},
-		}
+		fd := &fakeDrainer{errs: []error{errDrain, errDrain, nil, errDrain}}
 		cfg := testConfig()
 		runRelay(t, fd, &fakeListener{}, &fakePublisher{}, cfg, func(t *testing.T) {
 			synctest.Wait()
 			assertDrainCalls(t, fd, 1)
 
-			// 1st backoff = 2 * PollInterval = 2s
-			backoff1 := cfg.PollInterval * 2
-			synctest.Sleep(backoff1 - epsilon)
+			synctest.Sleep(minBackoff - epsilon)
 			assertDrainCalls(t, fd, 1)
 			synctest.Sleep(epsilon)
 			assertDrainCalls(t, fd, 2)
 
-			// 2nd backoff = 4 * PollInterval = 4s
-			backoff2 := cfg.PollInterval * 4
-			synctest.Sleep(backoff2 - epsilon)
+			synctest.Sleep(2*minBackoff - epsilon)
 			assertDrainCalls(t, fd, 2)
 			synctest.Sleep(epsilon)
 			assertDrainCalls(t, fd, 3)
 
-			// Success resets backoff back to PollInterval = 1s
 			synctest.Sleep(cfg.PollInterval)
 			assertDrainCalls(t, fd, 4)
+
+			synctest.Sleep(minBackoff)
+			assertDrainCalls(t, fd, 5)
 		})
 	})
 
 	t.Run("BackoffCap", func(t *testing.T) {
-		fd := &fakeDrainer{errs: slices.Repeat([]error{errors.New("drain failed")}, 6)}
+		fd := &fakeDrainer{errs: slices.Repeat([]error{errDrain}, 6)}
 		cfg := testConfig()
 		runRelay(t, fd, &fakeListener{}, &fakePublisher{}, cfg, func(t *testing.T) {
-			// 1st poll (fail) -> wait 2s
+			// 1st poll (fail) -> wait 1s
 			synctest.Wait()
-			// 2nd poll (fail) -> wait 4s
-			synctest.Sleep(cfg.PollInterval * 2)
-			// 3rd poll (fail) -> wait 8s
-			synctest.Sleep(cfg.PollInterval * 4)
-			// 4th poll (fail) -> wait 16s
-			synctest.Sleep(cfg.PollInterval * 8)
+			// 2nd poll (fail) -> wait 2s
+			synctest.Sleep(minBackoff)
+			// 3rd poll (fail) -> wait 4s
+			synctest.Sleep(minBackoff * 2)
+			// 4th poll (fail) -> wait 8s
+			synctest.Sleep(minBackoff * 4)
 			// 5th poll (fail) -> wait is capped at maxBackoff
-			synctest.Sleep(cfg.PollInterval * 16)
+			synctest.Sleep(minBackoff * 8)
 			// 6th poll (fail) -> wait is capped at maxBackoff
 			synctest.Sleep(maxBackoff)
 
@@ -125,7 +124,7 @@ func TestRelay(t *testing.T) {
 	})
 
 	t.Run("BackoffIgnoresWakeup", func(t *testing.T) {
-		fd := &fakeDrainer{errs: []error{errors.New("drain failed")}}
+		fd := &fakeDrainer{errs: []error{errDrain}}
 		fl := &fakeListener{}
 		cfg := testConfig()
 		runRelay(t, fd, fl, &fakePublisher{}, cfg, func(t *testing.T) {
@@ -133,7 +132,7 @@ func TestRelay(t *testing.T) {
 			assertDrainCalls(t, fd, 1)
 
 			// The failed drain backs off on a plain timer and never touches the NOTIFY listener.
-			synctest.Sleep(cfg.PollInterval*2 - epsilon)
+			synctest.Sleep(minBackoff - epsilon)
 			if got := fl.callCount(); got != 0 {
 				t.Errorf("Await calls during backoff = %d, want 0", got)
 			}
@@ -152,12 +151,12 @@ func TestRelay(t *testing.T) {
 			assertConnectCalls(t, pub, 1)
 			assertDrainCalls(t, fd, 0)
 
-			synctest.Sleep(cfg.PollInterval*2 - epsilon)
+			synctest.Sleep(minBackoff - epsilon)
 			assertConnectCalls(t, pub, 1)
 			synctest.Sleep(epsilon)
 			assertConnectCalls(t, pub, 2)
 
-			synctest.Sleep(cfg.PollInterval*4 - epsilon)
+			synctest.Sleep(2*minBackoff - epsilon)
 			assertConnectCalls(t, pub, 2)
 			synctest.Sleep(epsilon)
 			assertConnectCalls(t, pub, 3)
@@ -228,10 +227,27 @@ func TestRelay(t *testing.T) {
 			}
 		})
 	})
+
+	t.Run("ShutdownMidDrainLogsNothing", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+
+			var logs bytes.Buffer
+			log := slog.New(slog.NewTextHandler(&logs, nil))
+			r := New(blockingDrainer{}, &fakeListener{}, &fakePublisher{}, testConfig(), log)
+			if err := r.Run(ctx); err != nil {
+				t.Errorf("run = %v, want nil on shutdown", err)
+			}
+			if logs.Len() > 0 {
+				t.Errorf("shutdown logged %s", logs.String())
+			}
+		})
+	})
 }
 
 func testConfig() Config {
-	return Config{BatchSize: 5, PollInterval: time.Second, PublishTimeout: 5 * time.Second}
+	return Config{BatchSize: 5, PollInterval: 5 * time.Second, PublishTimeout: 5 * time.Second}
 }
 
 // runRelay runs body in a synctest bubble with a started relay and a cancelable ctx.

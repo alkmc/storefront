@@ -125,7 +125,7 @@ func (o Outbox) validate() error {
 	return errors.Join(
 		// zero claims no rows, so the relay idles forever without draining or logging
 		positive("OUTBOX_BATCH_SIZE", o.BatchSize),
-		// the interval seeds the retry backoff, zero turns a failing drain into a busy loop
+		// zero skips the wait between polls and drains the outbox in a busy loop
 		positive("OUTBOX_POLL_INTERVAL", o.PollInterval),
 		positive("OUTBOX_PUBLISH_TIMEOUT", o.PublishTimeout),
 		// zero sends the first permanent failure straight to the dead-letter table

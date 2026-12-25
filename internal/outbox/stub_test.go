@@ -71,6 +71,18 @@ func (f *fakeDrainer) result(n int) (count int, err error) {
 	return count, err
 }
 
+// blockingDrainer keeps a drain in flight until shutdown cancels it.
+type blockingDrainer struct{}
+
+func (blockingDrainer) DrainBatch(
+	ctx context.Context,
+	_, _ int,
+	_ func(context.Context, event.Record) error,
+) (int, bool, error) {
+	<-ctx.Done()
+	return 0, false, ctx.Err()
+}
+
 // Await mimics the store listener: a wake signal or the timeout ends the wait.
 func (f *fakeListener) Await(ctx context.Context, timeout time.Duration) error {
 	i := int(f.inc()) - 1

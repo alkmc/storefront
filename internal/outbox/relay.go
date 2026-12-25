@@ -9,8 +9,12 @@ import (
 	"github.com/alkmc/storefront/internal/event"
 )
 
-// maxBackoff caps the relay's wait while draining keeps failing.
-const maxBackoff = 30 * time.Second
+const (
+	// minBackoff is the relay's wait after the first failed drain, doubled on each further failure.
+	minBackoff = time.Second
+	// maxBackoff caps that wait, so events leave soon after a long outage ends.
+	maxBackoff = 10 * time.Second
+)
 
 type (
 	// drainer claims, publishes, and settles a batch of pending rows, reporting whether the claim was full.
@@ -60,7 +64,7 @@ func New(store drainer, listener waiter, pub publisher, cfg Config, log *slog.Lo
 func (r *Relay) Run(ctx context.Context) error {
 	defer r.listener.Close()
 
-	backoff := r.cfg.PollInterval
+	backoff := minBackoff
 	for {
 		published, full, err := r.drain(ctx)
 		if ctx.Err() != nil {
@@ -71,20 +75,19 @@ func (r *Relay) Run(ctx context.Context) error {
 		case err != nil:
 			r.log.Error("outbox drain failed",
 				slog.Int("published", published), slog.Any("error", err))
-			backoff = min(backoff*2, maxBackoff)
 			// Sleep through NOTIFYs while backing off, or steady writes would set the retry pace.
 			if err := pause(ctx, backoff); err != nil {
 				return nil
 			}
-		case full:
-			// A full claim usually means more rows wait: drain again immediately.
-			backoff = r.cfg.PollInterval
-		default:
-			backoff = r.cfg.PollInterval
+			backoff = min(backoff*2, maxBackoff)
+			continue
+		case !full:
+			// A full claim usually means more rows are waiting.
 			if err := r.wait(ctx); err != nil {
 				return nil
 			}
 		}
+		backoff = minBackoff
 	}
 }
 
