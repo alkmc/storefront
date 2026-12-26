@@ -6,6 +6,7 @@ import (
 
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/event"
+	"github.com/alkmc/storefront/internal/outbox"
 	"github.com/alkmc/storefront/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -15,7 +16,7 @@ import (
 func (pg *Postgres) Save(
 	ctx context.Context, p domain.Product,
 ) (domain.Product, error) {
-	err := pg.withTx(ctx, func(q *db.Queries) error {
+	err := pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
 		version, err := q.InsertProduct(ctx, db.InsertProductParams{
 			ID:         p.ID,
 			Name:       p.Name,
@@ -27,7 +28,7 @@ func (pg *Postgres) Save(
 			return err
 		}
 		p.Version = version
-		return insertOutbox(ctx, q, event.New(event.TypeCreated, p))
+		return outbox.Insert(ctx, tx, event.New(event.TypeCreated, p))
 	})
 	if err != nil {
 		return domain.Product{}, err
@@ -76,7 +77,7 @@ func (pg *Postgres) listProducts(ctx context.Context, cursor domain.Cursor, n in
 func (pg *Postgres) Update(
 	ctx context.Context, p domain.Product,
 ) (domain.Product, error) {
-	err := pg.withTx(ctx, func(q *db.Queries) error {
+	err := pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
 		updated, err := q.UpdateProduct(ctx, db.UpdateProductParams{
 			ID:         p.ID,
 			Name:       p.Name,
@@ -90,7 +91,7 @@ func (pg *Postgres) Update(
 			return err
 		}
 		p = toProduct(updated)
-		return insertOutbox(ctx, q, event.New(event.TypeUpdated, p))
+		return outbox.Insert(ctx, tx, event.New(event.TypeUpdated, p))
 	})
 	if err != nil {
 		return domain.Product{}, err
@@ -100,7 +101,7 @@ func (pg *Postgres) Update(
 
 // Delete removes the product and stores its deleted event in one tx.
 func (pg *Postgres) Delete(ctx context.Context, id domain.ProductID) error {
-	return pg.withTx(ctx, func(q *db.Queries) error {
+	return pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
 		version, err := q.DeleteProduct(ctx, id)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -112,7 +113,7 @@ func (pg *Postgres) Delete(ctx context.Context, id domain.ProductID) error {
 			return err
 		}
 		deleted := domain.Product{ID: id, Version: version}
-		return insertOutbox(ctx, q, event.New(event.TypeDeleted, deleted))
+		return outbox.Insert(ctx, tx, event.New(event.TypeDeleted, deleted))
 	})
 }
 
@@ -125,7 +126,7 @@ func (pg *Postgres) CreateOrder(
 }
 
 // purchaseTx does the CreateOrder writes within the caller's tx.
-func purchaseTx(ctx context.Context, q *db.Queries, o domain.Order) (domain.Order, error) {
+func purchaseTx(ctx context.Context, tx pgx.Tx, q *db.Queries, o domain.Order) (domain.Order, error) {
 	row, err := q.PurchaseProduct(ctx, db.PurchaseProductParams{ID: o.ProductID, Quantity: o.Quantity})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -149,7 +150,7 @@ func purchaseTx(ctx context.Context, q *db.Queries, o domain.Order) (domain.Orde
 		return domain.Order{}, err
 	}
 
-	if err := insertOutbox(ctx, q, event.NewPurchased(p, o.Quantity)); err != nil {
+	if err := outbox.Insert(ctx, tx, event.NewPurchased(p, o.Quantity)); err != nil {
 		return domain.Order{}, err
 	}
 	return o, nil

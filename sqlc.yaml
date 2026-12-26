@@ -10,9 +10,7 @@ sql:
         sql_package: pgx/v5
         omit_unused_structs: true
         overrides:
-          - {db_type: uuid, go_type: uuid.UUID}
           - {db_type: timestamptz, go_type: time.Time}
-          - {db_type: pg_catalog.int4, go_type: int64}
           - {db_type: integer, go_type: int64}
           - {db_type: int, go_type: int64}
           - {column: products.id, go_type: github.com/alkmc/storefront/internal/domain.ProductID}
@@ -36,3 +34,18 @@ sql:
         output_models_emit: false
         overrides:
           - {db_type: uuid, go_type: uuid.UUID}
+  - engine: postgresql
+    schema: migrations
+    queries: internal/outbox/query.sql
+    gen:
+      go:
+        package: db
+        out: internal/outbox/db
+        sql_package: pgx/v5
+        output_models_import: github.com/alkmc/storefront/internal/outbox/db
+        output_models_emit: false
+        overrides:
+          - {db_type: uuid, go_type: uuid.UUID}
+          - {db_type: timestamptz, go_type: time.Time}
+          - {db_type: pg_catalog.int4, go_type: int64}
+          - {db_type: integer, go_type: int64}

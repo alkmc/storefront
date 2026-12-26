@@ -3,7 +3,6 @@
 package store
 
 import (
-	"log/slog"
 	"testing"
 	"time"
 	"uuid"
@@ -16,7 +15,7 @@ const testIdempotencyTTL = time.Hour
 
 func setupTestContainerDB(t *testing.T) *Postgres {
 	t.Helper()
-	return NewPostgres(pgtest.MigratedPool(t), testIdempotencyTTL, slog.New(slog.DiscardHandler))
+	return NewPostgres(pgtest.MigratedPool(t), testIdempotencyTTL)
 }
 
 func testMoney(amount int64) domain.Money {

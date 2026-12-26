@@ -1,115 +1,26 @@
 //go:build integration
 
-package store
+package outbox
 
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
 	"uuid"
 
-	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/event"
-	"github.com/alkmc/storefront/internal/store/db"
+	"github.com/alkmc/storefront/internal/outbox/db"
+	"github.com/alkmc/storefront/internal/pg/pgtest"
 )
 
-func TestOutbox_WritesEmitEventsInTx(t *testing.T) {
-	repo := setupTestContainerDB(t)
-	ctx := t.Context()
-
-	id := uuid.NewV7()
-	if _, err := repo.Save(
-		ctx, domain.Product{ID: domain.ProductID(id), Name: "Car", Price: testMoney(1000), Stock: 5},
-	); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-	if _, err := repo.Update(
-		ctx, domain.Product{ID: domain.ProductID(id), Name: "Sedan", Price: testMoney(1200)},
-	); err != nil {
-		t.Fatalf("update: %v", err)
-	}
-	if _, _, err := repo.CreateOrder(
-		ctx, testOrder(uuid.NewV7(), id, 2), freshIdem(),
-	); err != nil {
-		t.Fatalf("purchase: %v", err)
-	}
-	// the FK from orders blocks the delete, clear the order first to keep the full lifecycle
-	if _, err := repo.pool.Exec(ctx, `DELETE FROM orders WHERE product_id = $1`, id); err != nil {
-		t.Fatalf("clear orders: %v", err)
-	}
-	if err := repo.Delete(ctx, domain.ProductID(id)); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-
-	rows := outboxState(t, repo)
-	if len(rows) != 4 {
-		t.Fatalf("got %d outbox rows, want 4", len(rows))
-	}
-
-	wants := []struct {
-		eventType string
-		version   int64
-		quantity  int64
-		stock     int64
-	}{
-		{eventType: event.TypeCreated, version: 1, stock: 5},
-		{eventType: event.TypeUpdated, version: 2, stock: 5},
-		{eventType: event.TypePurchased, version: 3, quantity: 2, stock: 3},
-		{eventType: event.TypeDeleted, version: 4, stock: 0},
-	}
-	for i, want := range wants {
-		row := rows[i]
-		if row.eventType != want.eventType {
-			t.Errorf("row %d: got type %q, want %q", i, row.eventType, want.eventType)
-		}
-
-		var e event.Event
-		if err := json.Unmarshal(row.payload, &e); err != nil {
-			t.Fatalf("row %d: unmarshal payload: %v", i, err)
-		}
-		if e.EventID != row.messageID {
-			t.Errorf("row %d: payload eventId %s != message_id %s", i, e.EventID, row.messageID)
-		}
-		if e.ProductID != id {
-			t.Errorf("row %d: got productId %s, want %s", i, e.ProductID, id)
-		}
-		if e.Version != want.version {
-			t.Errorf("row %d: got version %d, want %d", i, e.Version, want.version)
-		}
-		if e.Quantity != want.quantity || e.Stock != want.stock {
-			t.Errorf("row %d: got quantity/stock %d/%d, want %d/%d",
-				i, e.Quantity, e.Stock, want.quantity, want.stock)
-		}
-		if e.OccurredAt.IsZero() {
-			t.Errorf("row %d: occurredAt is zero", i)
-		}
-	}
-
-	// A rolled-back write leaves no event behind.
-	if _, _, err := repo.CreateOrder(
-		ctx, testOrder(uuid.NewV7(), id, 1), freshIdem(),
-	); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("purchase after delete: got %v, want ErrNotFound", err)
-	}
-	if _, err := repo.Save(
-		ctx, domain.Product{ID: domain.ProductID(uuid.NewV7()), Name: "Bike", Price: testMoney(-1)},
-	); err == nil {
-		t.Fatal("save with negative price: expected error")
-	}
-	if got := outboxState(t, repo); len(got) != 4 {
-		t.Errorf("failed writes added outbox rows: got %d, want 4", len(got))
-	}
-}
-
 func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	repo := newStore(pgtest.MigratedPool(t), noLog)
 	ctx := t.Context()
 
-	seedProducts(t, repo, 3)
+	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated, event.TypeCreated)
 
 	var published []event.Record
 	n, _, err := repo.DrainBatch(ctx, 10, 3, func(_ context.Context, r event.Record) error {
@@ -139,10 +50,10 @@ func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
 }
 
 func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	repo := newStore(pgtest.MigratedPool(t), noLog)
 	ctx := t.Context()
 
-	seedProducts(t, repo, 2)
+	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated)
 
 	// First row publishes, the second hits a "broker down" error: fail-fast.
 	var calls int
@@ -180,11 +91,11 @@ func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
 
 // TestOutbox_DrainFinalizesAfterCancel stops the relay after the first publish, like a shutdown.
 func TestOutbox_DrainFinalizesAfterCancel(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	repo := newStore(pgtest.MigratedPool(t), noLog)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	seedProducts(t, repo, 3)
+	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated, event.TypeCreated)
 
 	var calls int
 	n, _, err := repo.DrainBatch(ctx, 10, 3, func(ctx context.Context, _ event.Record) error {
@@ -208,7 +119,7 @@ func TestOutbox_DrainFinalizesAfterCancel(t *testing.T) {
 }
 
 func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	repo := newStore(pgtest.MigratedPool(t), noLog)
 	ctx := t.Context()
 	const maxAttempts = 2
 
@@ -272,7 +183,7 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 
 // TestOutbox_DrainSkipsLockedRows drains beside an open claim, with a deadline so a lock wait fails.
 func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	repo := newStore(pgtest.MigratedPool(t), noLog)
 	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated)
 	held := holdClaim(t, repo)
 
@@ -296,14 +207,13 @@ type outboxRowState struct {
 	eventType string
 	attempts  int32
 	due       bool
-	payload   []byte
 }
 
 // outboxState returns all outbox rows in id order.
-func outboxState(t *testing.T, repo *Postgres) []outboxRowState {
+func outboxState(t *testing.T, repo *pgStore) []outboxRowState {
 	t.Helper()
 	rows, err := repo.pool.Query(t.Context(),
-		`SELECT message_id, event_type, attempts, next_attempt_at <= now(), payload
+		`SELECT message_id, event_type, attempts, next_attempt_at <= now()
 		 FROM outbox ORDER BY id`)
 	if err != nil {
 		t.Fatalf("query outbox: %v", err)
@@ -313,7 +223,7 @@ func outboxState(t *testing.T, repo *Postgres) []outboxRowState {
 	var out []outboxRowState
 	for rows.Next() {
 		var r outboxRowState
-		if err := rows.Scan(&r.messageID, &r.eventType, &r.attempts, &r.due, &r.payload); err != nil {
+		if err := rows.Scan(&r.messageID, &r.eventType, &r.attempts, &r.due); err != nil {
 			t.Fatalf("scan outbox: %v", err)
 		}
 		out = append(out, r)
@@ -324,32 +234,27 @@ func outboxState(t *testing.T, repo *Postgres) []outboxRowState {
 	return out
 }
 
-// seedProducts saves n products, leaving one created event per product in the outbox.
-func seedProducts(t *testing.T, repo *Postgres, n int) {
+// seedOutboxRows commits one event per type through Insert, the way a store write does.
+func seedOutboxRows(t *testing.T, repo *pgStore, eventTypes ...string) {
 	t.Helper()
-	for i := range n {
-		if _, err := repo.Save(t.Context(), domain.Product{
-			ID: domain.ProductID(uuid.NewV7()), Name: fmt.Sprintf("P%d", i), Price: testMoney(100),
-		}); err != nil {
-			t.Fatalf("seed product %d: %v", i, err)
-		}
+	tx, err := repo.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
 	}
-}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
 
-// seedOutboxRows inserts bare outbox rows directly, one per event type.
-func seedOutboxRows(t *testing.T, repo *Postgres, eventTypes ...string) {
-	t.Helper()
 	for i, typ := range eventTypes {
-		if err := repo.queries.InsertOutbox(t.Context(), db.InsertOutboxParams{
-			MessageID: uuid.NewV7(), EventType: typ, Payload: []byte(`{}`), Channel: OutboxChannel,
-		}); err != nil {
+		if err := Insert(t.Context(), tx, event.Event{EventID: uuid.NewV7(), Type: typ}); err != nil {
 			t.Fatalf("seed outbox row %d: %v", i, err)
 		}
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatalf("commit: %v", err)
 	}
 }
 
 // makeOutboxDue clears every row's retry backoff.
-func makeOutboxDue(t *testing.T, repo *Postgres) {
+func makeOutboxDue(t *testing.T, repo *pgStore) {
 	t.Helper()
 	if _, err := repo.pool.Exec(
 		t.Context(),
@@ -360,7 +265,7 @@ func makeOutboxDue(t *testing.T, repo *Postgres) {
 }
 
 // holdClaim claims one row the way a relay does and keeps its tx open until the test ends.
-func holdClaim(t *testing.T, repo *Postgres) uuid.UUID {
+func holdClaim(t *testing.T, repo *pgStore) uuid.UUID {
 	t.Helper()
 	tx, err := repo.pool.Begin(t.Context())
 	if err != nil {

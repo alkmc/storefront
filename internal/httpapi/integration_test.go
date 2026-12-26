@@ -182,7 +182,7 @@ func setupIntegrationMux(t *testing.T) http.Handler {
 
 	pool := pgtest.MigratedPool(t)
 	l := slog.New(slog.DiscardHandler)
-	svc := service.NewService(store.NewPostgres(pool, time.Hour, l), nopCache{}, time.Second, l)
+	svc := service.NewService(store.NewPostgres(pool, time.Hour), nopCache{}, time.Second, l)
 	h := NewHandler(svc, l)
 	mw, err := NewMiddleware(MiddlewareCfg{
 		MaxBodyBytes: testMaxBodyBytes, CompressMinBytes: 1024, RequestTimeout: 2 * time.Second,

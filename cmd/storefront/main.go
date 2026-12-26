@@ -79,7 +79,7 @@ func run() error {
 	pub := bus.NewPublisher(cfg.Kafka.Brokers)
 	defer pub.Close()
 
-	repo := store.NewPostgres(pool, cfg.Idempotency.TTL, logger)
+	repo := store.NewPostgres(pool, cfg.Idempotency.TTL)
 
 	vCache := cache.New(client, cache.Config{
 		TTL:     cfg.Valkey.TTL,
@@ -90,8 +90,8 @@ func run() error {
 
 	ih := httpapi.NewInternalHandler(repo)
 
-	listener := pg.NewListener(pool, store.OutboxChannel)
-	relay := outbox.New(repo, listener, pub, outbox.Config{
+	listener := pg.NewListener(pool, outbox.Channel)
+	relay := outbox.New(pool, listener, pub, outbox.Config{
 		BatchSize:      cfg.Outbox.BatchSize,
 		PollInterval:   cfg.Outbox.PollInterval,
 		PublishTimeout: cfg.Outbox.PublishTimeout,

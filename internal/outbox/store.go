@@ -1,4 +1,4 @@
-package store
+package outbox
 
 import (
 	"context"
@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/alkmc/storefront/internal/event"
-	"github.com/alkmc/storefront/internal/store/db"
+	"github.com/alkmc/storefront/internal/outbox/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
-	// OutboxChannel is the LISTEN/NOTIFY channel that wakes the outbox relay.
-	OutboxChannel = "outbox_wakeup"
+	// Channel is the LISTEN/NOTIFY channel that wakes the outbox relay.
+	Channel = "outbox_wakeup"
 
 	// finalizeTimeout lets a stopping relay still record what it published.
 	finalizeTimeout = 5 * time.Second
@@ -26,14 +28,26 @@ type failedRow struct {
 	err error
 }
 
+// pgStore keeps the outbox rows in Postgres.
+type pgStore struct {
+	pool    *pgxpool.Pool
+	queries *db.Queries
+	log     *slog.Logger
+}
+
+// newStore returns a pgStore that claims and settles rows through the pool.
+func newStore(pool *pgxpool.Pool, log *slog.Logger) *pgStore {
+	return new(pgStore{pool: pool, queries: db.New(pool), log: log})
+}
+
 // DrainBatch claims, publishes, and settles due outbox rows in one tx, the row locks are the claim.
 // The bool reports a full claim, meaning more rows are likely waiting.
-func (pg *Postgres) DrainBatch(
+func (s *pgStore) DrainBatch(
 	ctx context.Context,
 	batchSize, maxAttempts int,
 	publish func(context.Context, event.Record) error,
 ) (int, bool, error) {
-	tx, err := pg.pool.Begin(ctx)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, false, fmt.Errorf("outbox begin: %w", err)
 	}
@@ -41,7 +55,7 @@ func (pg *Postgres) DrainBatch(
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 	}()
 
-	q := pg.queries.WithTx(tx)
+	q := s.queries.WithTx(tx)
 	batch, err := claimOutbox(ctx, q, batchSize)
 	if err != nil || len(batch) == 0 {
 		return 0, false, err
@@ -66,20 +80,20 @@ func (pg *Postgres) DrainBatch(
 		return 0, false, fmt.Errorf("outbox commit: %w", err)
 	}
 
-	pg.logRetries(ctx, retry, maxAttempts)
-	pg.logDeadLetters(ctx, dead, maxAttempts)
+	s.logRetries(ctx, retry, maxAttempts)
+	s.logDeadLetters(ctx, dead, maxAttempts)
 
 	return len(sent), len(batch) == batchSize, transientErr
 }
 
-// insertOutbox stores one pending event and wakes the relay once the caller's tx commits.
-func insertOutbox(ctx context.Context, q *db.Queries, e event.Event) error {
+// Insert stores one pending event and wakes the relay once the caller's tx commits.
+func Insert(ctx context.Context, tx pgx.Tx, e event.Event) error {
 	payload, err := json.Marshal(e)
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
 	}
-	if err := q.InsertOutbox(ctx, db.InsertOutboxParams{
-		MessageID: e.EventID, EventType: e.Type, Payload: payload, Channel: OutboxChannel,
+	if err := db.New(tx).InsertOutbox(ctx, db.InsertOutboxParams{
+		MessageID: e.EventID, EventType: e.Type, Payload: payload, Channel: Channel,
 	}); err != nil {
 		return fmt.Errorf("insert outbox: %w", err)
 	}
@@ -129,17 +143,17 @@ func classifyFailures(failed []failedRow, maxAttempts int) (retry, dead []failed
 }
 
 // logRetries warns only because the backoff delivers these rows without anyone stepping in.
-func (pg *Postgres) logRetries(ctx context.Context, rows []failedRow, maxAttempts int) {
+func (s *pgStore) logRetries(ctx context.Context, rows []failedRow, maxAttempts int) {
 	for _, f := range rows {
-		pg.log.LogAttrs(ctx, slog.LevelWarn, "outbox event undeliverable, retry scheduled",
+		s.log.LogAttrs(ctx, slog.LevelWarn, "outbox event undeliverable, retry scheduled",
 			failureAttrs(f, maxAttempts)...)
 	}
 }
 
 // logDeadLetters logs at error because only a manual replay delivers a dead-lettered row.
-func (pg *Postgres) logDeadLetters(ctx context.Context, rows []failedRow, maxAttempts int) {
+func (s *pgStore) logDeadLetters(ctx context.Context, rows []failedRow, maxAttempts int) {
 	for _, f := range rows {
-		pg.log.LogAttrs(ctx, slog.LevelError, "outbox event moved to outbox_dead",
+		s.log.LogAttrs(ctx, slog.LevelError, "outbox event moved to outbox_dead",
 			failureAttrs(f, maxAttempts)...)
 	}
 }

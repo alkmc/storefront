@@ -1,4 +1,4 @@
-// Package outbox relays pending outbox rows to the message broker.
+// Package outbox stores events in the caller's TX and relays them to the message broker.
 package outbox
 
 import (
@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/alkmc/storefront/internal/event"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -51,11 +52,11 @@ type (
 	}
 )
 
-// New returns a Relay that drains the outbox per the given config.
-func New(store drainer, listener waiter, pub publisher, cfg Config, log *slog.Logger,
+// New returns a Relay that drains the pool's outbox per the given config.
+func New(pool *pgxpool.Pool, listener waiter, pub publisher, cfg Config, log *slog.Logger,
 ) *Relay {
 	return new(Relay{
-		store: store, listener: listener, pub: pub, cfg: cfg, log: log,
+		store: newStore(pool, log), listener: listener, pub: pub, cfg: cfg, log: log,
 	})
 }
 

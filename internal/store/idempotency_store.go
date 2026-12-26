@@ -8,6 +8,7 @@ import (
 
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/store/db"
+	"github.com/jackc/pgx/v5"
 )
 
 // PurgeIdempotencyKeys deletes rows past their TTL and returns the count.
@@ -24,7 +25,7 @@ func (pg *Postgres) createOrderIdempotent(
 	ctx context.Context, o domain.Order, idem domain.IdempotencyKey,
 ) (domain.Order, bool, error) {
 	var replayed bool
-	err := pg.withTx(ctx, func(q *db.Queries) error {
+	err := pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
 		claimed, err := q.ClaimIdempotencyKey(ctx, db.ClaimIdempotencyKeyParams{
 			UserID:           o.UserID,
 			Key:              idem,
@@ -39,7 +40,7 @@ func (pg *Postgres) createOrderIdempotent(
 			return err
 		}
 
-		if o, err = purchaseTx(ctx, q, o); err != nil {
+		if o, err = purchaseTx(ctx, tx, q, o); err != nil {
 			return err
 		}
 		return q.LinkIdempotencyKey(ctx, db.LinkIdempotencyKeyParams{

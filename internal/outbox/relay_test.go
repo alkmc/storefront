@@ -206,7 +206,7 @@ func TestRelay(t *testing.T) {
 			done := make(chan error, 1)
 
 			fl := &fakeListener{wake: make(chan struct{})}
-			r := New(fd, fl, &fakePublisher{}, cfg, noLog)
+			r := new(Relay{store: fd, listener: fl, pub: &fakePublisher{}, cfg: cfg, log: noLog})
 			go func() {
 				done <- r.Run(ctx)
 			}()
@@ -238,7 +238,9 @@ func TestRelay(t *testing.T) {
 
 			var logs bytes.Buffer
 			log := slog.New(slog.NewTextHandler(&logs, nil))
-			r := New(blockingDrainer{}, &fakeListener{}, &fakePublisher{}, testConfig(), log)
+			r := new(Relay{
+				store: blockingDrainer{}, listener: &fakeListener{}, pub: &fakePublisher{}, cfg: testConfig(), log: log,
+			})
 			if err := r.Run(ctx); err != nil {
 				t.Errorf("run = %v, want nil on shutdown", err)
 			}
@@ -263,7 +265,7 @@ func runRelay(
 		fl.wake = make(chan struct{})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		r := New(fd, fl, pub, cfg, noLog)
+		r := new(Relay{store: fd, listener: fl, pub: pub, cfg: cfg, log: noLog})
 		go func() { _ = r.Run(ctx) }()
 		body(t)
 	})
