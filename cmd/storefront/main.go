@@ -97,7 +97,7 @@ func run() error {
 		PublishTimeout: cfg.Outbox.PublishTimeout,
 		MaxAttempts:    cfg.Outbox.MaxAttempts,
 	}, logger)
-	janitor := pg.NewJanitor(repo, cfg.Idempotency.PurgeInterval, logger)
+	janitor := store.NewJanitor(repo, cfg.Idempotency.PurgeInterval, logger)
 
 	if err := serve(ctx, cfg, svc, ih, relay, janitor, logger); err != nil {
 		return err
@@ -113,7 +113,7 @@ func serve(
 	svc *service.Service,
 	ih *httpapi.InternalHandler,
 	relay *outbox.Relay,
-	janitor *pg.Janitor,
+	janitor *store.Janitor,
 	logger *slog.Logger,
 ) error {
 	verifier := auth.NewVerifier(cfg.Auth.JWTSecret.Reveal())
