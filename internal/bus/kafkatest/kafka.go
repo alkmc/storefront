@@ -35,6 +35,7 @@ func Run(t *testing.T) *Broker {
 		testcontainers.WithEnv(map[string]string{
 			"KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR": "1",
 			"KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR":            "1",
+			"KAFKA_GROUP_SHARE_RECORD_LOCK_DURATION_MS":              "15000",
 		}),
 	)
 	t.Cleanup(func() {

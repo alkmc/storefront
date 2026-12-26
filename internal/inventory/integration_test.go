@@ -30,8 +30,8 @@ const (
 	// publishTimeout matches the OUTBOX_PUBLISH_TIMEOUT default.
 	publishTimeout = 2 * time.Second
 	pollInterval   = 100 * time.Millisecond
-	// recordLock is the broker's default share.record.lock.duration.ms.
-	recordLock = 30 * time.Second
+	// recordLock is the lock kafkatest configures, the shortest a broker allows by default.
+	recordLock = 15 * time.Second
 	// outage outlasts recordLock, so only a renewal keeps the record.
 	outage = recordLock + 6*time.Second
 )
