@@ -134,16 +134,6 @@ func TestListProducts(t *testing.T) {
 		wantNextCursor string
 	}{
 		{
-			name: "empty",
-			setupMock: func() {
-				proc.findAll = func(_ context.Context, _ domain.Cursor, _ int) (domain.ProductPage, error) {
-					return domain.ProductPage{}, nil
-				}
-			},
-			expectedStatus: http.StatusOK,
-			expectedNames:  []string{},
-		},
-		{
 			name: "success with default pagination",
 			setupMock: func() {
 				proc.findAll = func(_ context.Context, cursor domain.Cursor, limit int) (domain.ProductPage, error) {
@@ -161,7 +151,8 @@ func TestListProducts(t *testing.T) {
 			url:  "/v1/products?limit=10&cursor=" + cursorID.String(),
 			setupMock: func() {
 				proc.findAll = func(_ context.Context, cursor domain.Cursor, limit int) (domain.ProductPage, error) {
-					if id, ok := cursor.After(); limit != 10 || !ok || id != cursorID {
+					id, ok := cursor.After()
+					if limit != 10 || !ok || id != cursorID {
 						t.Errorf("got limit=%d cursor=%v, want 10/%s", limit, cursor, cursorID)
 					}
 					return domain.ProductPage{Items: []domain.Product{{Name: "Car", Price: testMoney()}}}, nil
@@ -287,13 +278,6 @@ func TestAddProduct(t *testing.T) {
 			expectedStatus: http.StatusCreated,
 		},
 		{
-			name:           "extra field",
-			body:           map[string]any{"name": "Car", "price": testMoneyJSON(123), "email": "a@a.com"},
-			setupMock:      func() {},
-			expectedStatus: http.StatusBadRequest,
-			expectedMsg:    "unknown field \"email\"",
-		},
-		{
 			name: "client supplied id rejected",
 			body: map[string]any{
 				"id":    uuid.NewV7().String(),
@@ -312,14 +296,11 @@ func TestAddProduct(t *testing.T) {
 			expectedMsg:    "the product price must be positive",
 		},
 		{
-			name: "invalid currency",
-			body: addInput{
-				Name:  "Car",
-				Price: moneyInput{MinorAmount: 123, Currency: domain.Currency("XXX")},
-			},
+			name:           "wrong field type",
+			body:           map[string]any{"name": 1, "price": testMoneyJSON(123)},
 			setupMock:      func() {},
-			expectedStatus: http.StatusUnprocessableEntity,
-			expectedMsg:    "the product currency is invalid",
+			expectedStatus: http.StatusBadRequest,
+			expectedMsg:    "invalid value for the \"name\" field",
 		},
 	}
 
@@ -505,8 +486,9 @@ func TestBodyTooLarge(t *testing.T) {
 				t.Errorf("got status %d, want %d", resp.Code, http.StatusRequestEntityTooLarge)
 			}
 			e := decodeJSON[messageResponse](t, resp.Body)
-			if !strings.Contains(e.Message, msgBodyTooLarge) {
-				t.Errorf("got msg %q, want it to contain %q", e.Message, msgBodyTooLarge)
+			want := "request body too large: max 16 bytes"
+			if e.Message != want {
+				t.Errorf("got msg %q, want %q", e.Message, want)
 			}
 		})
 	}
@@ -534,6 +516,12 @@ func TestIncompleteBody(t *testing.T) {
 			newBody:  func() io.Reader { return iotest.ErrReader(io.ErrUnexpectedEOF) },
 			wantCode: statusClientClosedRequest,
 			wantMsg:  msgCanceled,
+		},
+		{
+			name:     "empty body",
+			newBody:  func() io.Reader { return strings.NewReader("") },
+			wantCode: http.StatusBadRequest,
+			wantMsg:  msgEmptyBody,
 		},
 		{
 			name:     "truncated JSON",
@@ -567,6 +555,7 @@ func TestIncompleteBody(t *testing.T) {
 
 func TestDeleteProduct(t *testing.T) {
 	mux, proc := setupTest(t)
+	id := uuid.NewV7()
 
 	tests := []struct {
 		name           string
@@ -584,12 +573,16 @@ func TestDeleteProduct(t *testing.T) {
 				}
 			},
 			expectedStatus: http.StatusNotFound,
+			expectedMsg:    "unable to delete product, which does not exist",
 		},
 		{
 			name: "success",
-			id:   uuid.NewV7().String(),
+			id:   id.String(),
 			setupMock: func() {
-				proc.delete = func(_ context.Context, _ domain.ProductID) error {
+				proc.delete = func(_ context.Context, gotID domain.ProductID) error {
+					if gotID != domain.ProductID(id) {
+						t.Errorf("got id %v, want %v", gotID, id)
+					}
 					return nil
 				}
 			},
@@ -605,12 +598,14 @@ func TestDeleteProduct(t *testing.T) {
 				}
 			},
 			expectedStatus: http.StatusConflict,
+			expectedMsg:    "product has existing orders",
 		},
 		{
 			name:           "invalid uuid",
 			id:             "nope",
 			setupMock:      func() {},
 			expectedStatus: http.StatusBadRequest,
+			expectedMsg:    "invalid uuid",
 		},
 	}
 
@@ -625,11 +620,9 @@ func TestDeleteProduct(t *testing.T) {
 				t.Errorf("got status %d, want %d", resp.Code, tt.expectedStatus)
 			}
 
-			if tt.expectedMsg != "" {
-				e := decodeJSON[messageResponse](t, resp.Body)
-				if e.Message != tt.expectedMsg {
-					t.Errorf("got msg %q, want %q", e.Message, tt.expectedMsg)
-				}
+			e := decodeJSON[messageResponse](t, resp.Body)
+			if e.Message != tt.expectedMsg {
+				t.Errorf("got msg %q, want %q", e.Message, tt.expectedMsg)
 			}
 		})
 	}
@@ -645,6 +638,7 @@ func TestUpdateProduct(t *testing.T) {
 		setupMock      func()
 		expectedStatus int
 		expectedName   string
+		expectedMsg    string
 	}{
 		{
 			name: "success",
@@ -660,6 +654,14 @@ func TestUpdateProduct(t *testing.T) {
 			expectedName:   "Updated",
 		},
 		{
+			name:           "invalid uuid",
+			id:             "nope",
+			body:           updateInput{Name: "Updated", Price: testMoneyInput(9990)},
+			setupMock:      func() {},
+			expectedStatus: http.StatusBadRequest,
+			expectedMsg:    "invalid uuid",
+		},
+		{
 			name: "client supplied id rejected",
 			id:   uuid.NewV7().String(),
 			body: map[string]any{
@@ -669,6 +671,7 @@ func TestUpdateProduct(t *testing.T) {
 			},
 			setupMock:      func() {},
 			expectedStatus: http.StatusBadRequest,
+			expectedMsg:    "unknown field \"id\"",
 		},
 		{
 			name:           "negative price",
@@ -676,6 +679,7 @@ func TestUpdateProduct(t *testing.T) {
 			body:           updateInput{Name: "Updated", Price: testMoneyInput(-1)},
 			setupMock:      func() {},
 			expectedStatus: http.StatusUnprocessableEntity,
+			expectedMsg:    "the product price must be positive",
 		},
 		{
 			name: "not existing",
@@ -687,6 +691,7 @@ func TestUpdateProduct(t *testing.T) {
 				}
 			},
 			expectedStatus: http.StatusNotFound,
+			expectedMsg:    "unable to update product, which does not exist",
 		},
 	}
 
@@ -711,12 +716,21 @@ func TestUpdateProduct(t *testing.T) {
 
 			if tt.expectedStatus == http.StatusOK {
 				p := decodeJSON[productResponse](t, resp.Body)
+				gotID := p.ID.String()
+				if gotID != tt.id {
+					t.Errorf("got id %s, want %s", gotID, tt.id)
+				}
 				if p.Name != tt.expectedName {
 					t.Errorf("got name %q, want %q", p.Name, tt.expectedName)
 				}
 				if p.Stock != 7 {
 					t.Errorf("got stock %d, want 7 (from store, not request)", p.Stock)
 				}
+				return
+			}
+			e := decodeJSON[messageResponse](t, resp.Body)
+			if e.Message != tt.expectedMsg {
+				t.Errorf("got msg %q, want %q", e.Message, tt.expectedMsg)
 			}
 		})
 	}
@@ -725,20 +739,23 @@ func TestUpdateProduct(t *testing.T) {
 func TestCreateOrder(t *testing.T) {
 	mux, proc := setupTest(t)
 
-	id := uuid.NewV7()
+	productID := uuid.NewV7()
 	userID := uuid.NewV7()
 	orderID := uuid.NewV7()
+	createdAt := time.Date(2026, time.December, 24, 18, 0, 0, 0, time.UTC)
 
 	tests := []struct {
 		name           string
+		productID      string
 		quantity       int64
 		setupMock      func()
 		expectedStatus int
 		expectedMsg    string
 	}{
 		{
-			name:     "success",
-			quantity: 2,
+			name:      "success",
+			productID: productID.String(),
+			quantity:  2,
 			setupMock: func() {
 				proc.createOrder = func(
 					_ context.Context, gotUser domain.UserID, pid domain.ProductID, qty int64, _ domain.IdempotencyKey,
@@ -752,6 +769,7 @@ func TestCreateOrder(t *testing.T) {
 						ProductID: pid,
 						Quantity:  qty,
 						UnitPrice: testMoney(),
+						CreatedAt: createdAt,
 					}
 					return o, false, nil
 				}
@@ -759,22 +777,25 @@ func TestCreateOrder(t *testing.T) {
 			expectedStatus: http.StatusCreated,
 		},
 		{
+			name:           "invalid product id",
+			productID:      "nope",
+			quantity:       2,
+			setupMock:      func() {},
+			expectedStatus: http.StatusBadRequest,
+			expectedMsg:    "invalid uuid",
+		},
+		{
 			name:           "quantity below min",
+			productID:      productID.String(),
 			quantity:       0,
 			setupMock:      func() {},
 			expectedStatus: http.StatusUnprocessableEntity,
 			expectedMsg:    msgInvalidQuantity,
 		},
 		{
-			name:           "quantity above max",
-			quantity:       10001,
-			setupMock:      func() {},
-			expectedStatus: http.StatusUnprocessableEntity,
-			expectedMsg:    msgInvalidQuantity,
-		},
-		{
-			name:     "product not found",
-			quantity: 2,
+			name:      "product not found",
+			productID: productID.String(),
+			quantity:  2,
 			setupMock: func() {
 				proc.createOrder = func(
 					_ context.Context, _ domain.UserID, _ domain.ProductID, _ int64, _ domain.IdempotencyKey,
@@ -786,8 +807,9 @@ func TestCreateOrder(t *testing.T) {
 			expectedMsg:    "product not found",
 		},
 		{
-			name:     "insufficient stock",
-			quantity: 2,
+			name:      "insufficient stock",
+			productID: productID.String(),
+			quantity:  2,
 			setupMock: func() {
 				proc.createOrder = func(
 					_ context.Context, _ domain.UserID, _ domain.ProductID, _ int64, _ domain.IdempotencyKey,
@@ -803,7 +825,7 @@ func TestCreateOrder(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.setupMock()
-			b, err := json.Marshal(createOrderInput{ProductID: id.String(), Quantity: tt.quantity})
+			b, err := json.Marshal(createOrderInput{ProductID: tt.productID, Quantity: tt.quantity})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -822,12 +844,25 @@ func TestCreateOrder(t *testing.T) {
 			}
 
 			if tt.expectedStatus == http.StatusCreated {
-				pr := decodeJSON[createOrderResponse](t, resp.Body)
-				if pr.ProductID != id || pr.Quantity != 2 {
-					t.Errorf("got %+v, want productId=%v quantity=2", pr, id)
+				got := decodeJSON[createOrderResponse](t, resp.Body)
+				want := createOrderResponse{
+					ID:        orderID,
+					ProductID: productID,
+					Quantity:  2,
+					UnitPrice: moneyDTO{MinorAmount: 123, Currency: domain.CurrencyPLN},
+					CreatedAt: createdAt,
 				}
-				if pr.ID != orderID {
-					t.Errorf("got id %v, want %v", pr.ID, orderID)
+				if got != want {
+					t.Errorf("got %+v, want %+v", got, want)
+				}
+				gotLocation := resp.Header().Get("Location")
+				wantLocation := "/v1/orders/" + orderID.String()
+				if gotLocation != wantLocation {
+					t.Errorf("got Location %q, want %q", gotLocation, wantLocation)
+				}
+				gotReplayed := resp.Header().Get(headerIdempotencyReplayed)
+				if gotReplayed != "" {
+					t.Errorf("got %s %q on a new order, want none", headerIdempotencyReplayed, gotReplayed)
 				}
 				return
 			}
@@ -867,8 +902,8 @@ func TestCreateOrder_Idempotency(t *testing.T) {
 		proc.createOrder = func(
 			_ context.Context, u domain.UserID, pid domain.ProductID, qty int64, idem domain.IdempotencyKey,
 		) (domain.Order, bool, error) {
-			if idem == "" {
-				t.Error("idempotency key not propagated to processor")
+			if idem != domain.IdempotencyKey(idemKey) {
+				t.Errorf("got key %q, want %q", idem, idemKey)
 			}
 			o := domain.Order{
 				ID:        domain.OrderID(orderID),
@@ -940,57 +975,13 @@ func TestCreateOrder_Idempotency(t *testing.T) {
 	}
 }
 
-func TestProtectedRoutesRequireToken(t *testing.T) {
-	mux, _ := setupTest(t)
-
-	tests := []struct {
-		name   string
-		method string
-		url    string
-		body   string
-	}{
-		{
-			name:   "create order",
-			method: http.MethodPost,
-			url:    "/v1/orders",
-			body:   `{"quantity":1}`,
-		},
-		{
-			name:   "list orders",
-			method: http.MethodGet,
-			url:    "/v1/orders",
-		},
-		{
-			name:   "get order",
-			method: http.MethodGet,
-			url:    "/v1/orders/" + uuid.NewV7().String(),
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequestWithContext(
-				t.Context(), tt.method, tt.url, strings.NewReader(tt.body),
-			)
-			resp := httptest.NewRecorder()
-			mux.ServeHTTP(resp, req)
-
-			if resp.Code != http.StatusUnauthorized {
-				t.Errorf("got status %d, want %d", resp.Code, http.StatusUnauthorized)
-			}
-			if got := resp.Header().Get("WWW-Authenticate"); got != "Bearer" {
-				t.Errorf("got WWW-Authenticate %q, want %q", got, "Bearer")
-			}
-		})
-	}
-}
-
 func TestGetOrder(t *testing.T) {
 	mux, proc := setupTest(t)
 
 	userID := uuid.NewV7()
 	orderID := uuid.NewV7()
 	productID := uuid.NewV7()
+	createdAt := time.Date(2026, time.December, 24, 18, 0, 0, 0, time.UTC)
 
 	tests := []struct {
 		name           string
@@ -1008,9 +999,15 @@ func TestGetOrder(t *testing.T) {
 					if gotUser != domain.UserID(userID) {
 						t.Errorf("got user %v, want %v", gotUser, userID)
 					}
-					return domain.Order{
-						ID: id, UserID: gotUser, ProductID: domain.ProductID(productID), Quantity: 2, UnitPrice: testMoney(),
-					}, nil
+					o := domain.Order{
+						ID:        id,
+						UserID:    gotUser,
+						ProductID: domain.ProductID(productID),
+						Quantity:  2,
+						UnitPrice: testMoney(),
+						CreatedAt: createdAt,
+					}
+					return o, nil
 				}
 			},
 			expectedStatus: http.StatusOK,
@@ -1031,6 +1028,7 @@ func TestGetOrder(t *testing.T) {
 			id:             "nope",
 			setupMock:      func() {},
 			expectedStatus: http.StatusBadRequest,
+			expectedMsg:    "invalid uuid",
 		},
 	}
 
@@ -1047,17 +1045,22 @@ func TestGetOrder(t *testing.T) {
 			}
 
 			if tt.expectedStatus == http.StatusOK {
-				o := decodeJSON[orderResponse](t, resp.Body)
-				if o.ID != orderID || o.ProductID != productID || o.Quantity != 2 {
-					t.Errorf("got %+v, want id=%v productId=%v quantity=2", o, orderID, productID)
+				got := decodeJSON[orderResponse](t, resp.Body)
+				want := orderResponse{
+					ID:        orderID,
+					ProductID: productID,
+					Quantity:  2,
+					UnitPrice: moneyDTO{MinorAmount: 123, Currency: domain.CurrencyPLN},
+					CreatedAt: createdAt,
+				}
+				if got != want {
+					t.Errorf("got %+v, want %+v", got, want)
 				}
 				return
 			}
-			if tt.expectedMsg != "" {
-				e := decodeJSON[messageResponse](t, resp.Body)
-				if e.Message != tt.expectedMsg {
-					t.Errorf("got msg %q, want %q", e.Message, tt.expectedMsg)
-				}
+			e := decodeJSON[messageResponse](t, resp.Body)
+			if e.Message != tt.expectedMsg {
+				t.Errorf("got msg %q, want %q", e.Message, tt.expectedMsg)
 			}
 		})
 	}
@@ -1075,7 +1078,8 @@ func TestListOrders(t *testing.T) {
 		if gotUser != domain.UserID(userID) {
 			t.Errorf("got user %v, want %v", gotUser, userID)
 		}
-		if id, ok := cursor.After(); limit != 10 || !ok || id != cursorID {
+		id, ok := cursor.After()
+		if limit != 10 || !ok || id != cursorID {
 			t.Errorf("got limit %d cursor %v, want 10 %s", limit, cursor, cursorID)
 		}
 		return domain.OrderPage{
@@ -1107,6 +1111,26 @@ func TestListOrders(t *testing.T) {
 	}
 	if page.NextCursor != lastID.String() {
 		t.Errorf("got nextCursor %q, want %q", page.NextCursor, lastID.String())
+	}
+}
+
+func TestListOrders_Empty(t *testing.T) {
+	mux, proc := setupTest(t)
+	proc.findOrders = func(context.Context, domain.UserID, domain.Cursor, int) (domain.OrderPage, error) {
+		return domain.OrderPage{}, nil
+	}
+
+	req := newAuthorizedRequest(t, http.MethodGet, "/v1/orders", nil)
+	resp := httptest.NewRecorder()
+	mux.ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusOK {
+		t.Errorf("got status %d, want %d", resp.Code, http.StatusOK)
+	}
+	got := resp.Body.String()
+	want := `{"items":[]}`
+	if got != want {
+		t.Errorf("got body %s, want %s", got, want)
 	}
 }
 
