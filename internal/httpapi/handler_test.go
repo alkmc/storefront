@@ -30,12 +30,20 @@ const (
 
 var noLog = slog.New(slog.DiscardHandler)
 
+// operation is a valid request to one API endpoint.
+type operation struct {
+	method string
+	path   string
+	body   string
+}
+
 func setupTest(t *testing.T) (http.Handler, *stubProcessor) {
 	t.Helper()
 	proc := new(stubProcessor{})
 
 	h := NewHandler(proc, noLog)
-	return bodyLimit(testMaxBodyBytes)(NewMux(h, Auth(auth.NewVerifier(testJWTSecret)))), proc
+	mux := NewMux(h, Auth(auth.NewVerifier(testJWTSecret)))
+	return withSpec(t, bodyLimit(testMaxBodyBytes)(mux)), proc
 }
 
 func TestGetProduct(t *testing.T) {
@@ -324,6 +332,7 @@ func TestAddProduct(t *testing.T) {
 			}
 
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/products", bytes.NewReader(b))
+			req.Header.Set("Content-Type", MediaTypeJSON)
 			resp := httptest.NewRecorder()
 			mux.ServeHTTP(resp, req)
 
@@ -381,24 +390,24 @@ func TestServiceErrorMapping(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mux, proc := setupTest(t)
-			proc.findByID = func(context.Context, domain.ProductID) (domain.Product, error) {
-				return domain.Product{}, fmt.Errorf("query failed: %w", tt.err)
-			}
+		for _, op := range validAPIRequests() {
+			t.Run(tt.name+" "+op.method+" "+op.path, func(t *testing.T) {
+				mux, proc := setupTest(t)
+				proc.failWith(fmt.Errorf("query failed: %w", tt.err))
 
-			id := uuid.NewV7().String()
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/products/"+id, nil)
-			resp := httptest.NewRecorder()
-			mux.ServeHTTP(resp, req)
+				req := newAuthorizedRequest(t, op.method, op.path, strings.NewReader(op.body))
+				resp := httptest.NewRecorder()
+				mux.ServeHTTP(resp, req)
 
-			if resp.Code != tt.wantStatus {
-				t.Errorf("got status %d, want %d", resp.Code, tt.wantStatus)
-			}
-			if e := decodeJSON[messageResponse](t, resp.Body); e.Message != tt.wantMsg {
-				t.Errorf("got msg %q, want %q", e.Message, tt.wantMsg)
-			}
-		})
+				if resp.Code != tt.wantStatus {
+					t.Errorf("got status %d, want %d", resp.Code, tt.wantStatus)
+				}
+				e := decodeJSON[messageResponse](t, resp.Body)
+				if e.Message != tt.wantMsg {
+					t.Errorf("got msg %q, want %q", e.Message, tt.wantMsg)
+				}
+			})
+		}
 	}
 }
 
@@ -477,67 +486,82 @@ func TestRouting(t *testing.T) {
 	}
 }
 
-func TestAddProduct_BodyTooLarge(t *testing.T) {
+func TestBodyTooLarge(t *testing.T) {
 	const limit = 16 // bytes
 	h := NewHandler(new(stubProcessor{}), noLog)
-	mux := bodyLimit(limit)(NewMux(h, Auth(auth.NewVerifier(testJWTSecret))))
+	routes := NewMux(h, Auth(auth.NewVerifier(testJWTSecret)))
+	mux := withSpec(t, bodyLimit(limit)(routes))
 
-	body := []byte(`{"name":"a long enough name","price":{"minorAmount":100,"currency":"PLN"}}`)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/products", bytes.NewReader(body))
-	resp := httptest.NewRecorder()
-	mux.ServeHTTP(resp, req)
+	for _, op := range validAPIRequests() {
+		if op.body == "" {
+			continue
+		}
+		t.Run(op.method+" "+op.path, func(t *testing.T) {
+			req := newAuthorizedRequest(t, op.method, op.path, strings.NewReader(op.body))
+			resp := httptest.NewRecorder()
+			mux.ServeHTTP(resp, req)
 
-	if resp.Code != http.StatusRequestEntityTooLarge {
-		t.Errorf("got status %d, want %d", resp.Code, http.StatusRequestEntityTooLarge)
-	}
-	e := decodeJSON[messageResponse](t, resp.Body)
-	if !strings.Contains(e.Message, "request body too large") {
-		t.Errorf("got msg %q, want it to contain %q", e.Message, "request body too large")
+			if resp.Code != http.StatusRequestEntityTooLarge {
+				t.Errorf("got status %d, want %d", resp.Code, http.StatusRequestEntityTooLarge)
+			}
+			e := decodeJSON[messageResponse](t, resp.Body)
+			if !strings.Contains(e.Message, msgBodyTooLarge) {
+				t.Errorf("got msg %q, want it to contain %q", e.Message, msgBodyTooLarge)
+			}
+		})
 	}
 }
 
-func TestAddProduct_IncompleteBody(t *testing.T) {
+func TestIncompleteBody(t *testing.T) {
 	mux, _ := setupTest(t)
 
 	tests := []struct {
 		name     string
-		body     io.Reader
+		newBody  func() io.Reader
 		wantCode int
 		wantMsg  string
 	}{
 		{
-			name:     "body stalls past the read timeout",
-			body:     iotest.ErrReader(&net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}),
+			name: "body stalls past the read timeout",
+			newBody: func() io.Reader {
+				return iotest.ErrReader(&net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded})
+			},
 			wantCode: http.StatusRequestTimeout,
 			wantMsg:  msgBodyTimeout,
 		},
 		{
 			name:     "client aborts the body",
-			body:     iotest.ErrReader(io.ErrUnexpectedEOF),
+			newBody:  func() io.Reader { return iotest.ErrReader(io.ErrUnexpectedEOF) },
 			wantCode: statusClientClosedRequest,
 			wantMsg:  msgCanceled,
 		},
 		{
 			name:     "truncated JSON",
-			body:     strings.NewReader(`{"name":"ab`),
+			newBody:  func() io.Reader { return strings.NewReader("{") },
 			wantCode: http.StatusBadRequest,
 			wantMsg:  msgMalformedJSON,
 		},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/products", tt.body)
-			resp := httptest.NewRecorder()
-			mux.ServeHTTP(resp, req)
+		for _, op := range validAPIRequests() {
+			if op.body == "" {
+				continue
+			}
+			t.Run(tt.name+" "+op.method+" "+op.path, func(t *testing.T) {
+				req := newAuthorizedRequest(t, op.method, op.path, tt.newBody())
+				resp := httptest.NewRecorder()
+				mux.ServeHTTP(resp, req)
 
-			if resp.Code != tt.wantCode {
-				t.Errorf("got status %d, want %d", resp.Code, tt.wantCode)
-			}
-			if e := decodeJSON[messageResponse](t, resp.Body); e.Message != tt.wantMsg {
-				t.Errorf("got msg %q, want %q", e.Message, tt.wantMsg)
-			}
-		})
+				if resp.Code != tt.wantCode {
+					t.Errorf("got status %d, want %d", resp.Code, tt.wantCode)
+				}
+				e := decodeJSON[messageResponse](t, resp.Body)
+				if e.Message != tt.wantMsg {
+					t.Errorf("got msg %q, want %q", e.Message, tt.wantMsg)
+				}
+			})
+		}
 	}
 }
 
@@ -581,6 +605,12 @@ func TestDeleteProduct(t *testing.T) {
 				}
 			},
 			expectedStatus: http.StatusConflict,
+		},
+		{
+			name:           "invalid uuid",
+			id:             "nope",
+			setupMock:      func() {},
+			expectedStatus: http.StatusBadRequest,
 		},
 	}
 
@@ -641,6 +671,13 @@ func TestUpdateProduct(t *testing.T) {
 			expectedStatus: http.StatusBadRequest,
 		},
 		{
+			name:           "negative price",
+			id:             uuid.NewV7().String(),
+			body:           updateInput{Name: "Updated", Price: testMoneyInput(-1)},
+			setupMock:      func() {},
+			expectedStatus: http.StatusUnprocessableEntity,
+		},
+		{
 			name: "not existing",
 			id:   uuid.NewV7().String(),
 			body: updateInput{Name: "Updated", Price: testMoneyInput(9990)},
@@ -664,6 +701,7 @@ func TestUpdateProduct(t *testing.T) {
 			req := httptest.NewRequestWithContext(
 				t.Context(), http.MethodPut, "/v1/products/"+tt.id, bytes.NewReader(b),
 			)
+			req.Header.Set("Content-Type", MediaTypeJSON)
 			resp := httptest.NewRecorder()
 			mux.ServeHTTP(resp, req)
 
@@ -708,7 +746,13 @@ func TestCreateOrder(t *testing.T) {
 					if gotUser != domain.UserID(userID) {
 						t.Errorf("got user %v, want %v", gotUser, userID)
 					}
-					o := domain.Order{ID: domain.OrderID(orderID), UserID: gotUser, ProductID: pid, Quantity: qty}
+					o := domain.Order{
+						ID:        domain.OrderID(orderID),
+						UserID:    gotUser,
+						ProductID: pid,
+						Quantity:  qty,
+						UnitPrice: testMoney(),
+					}
 					return o, false, nil
 				}
 			},
@@ -767,6 +811,7 @@ func TestCreateOrder(t *testing.T) {
 			req := httptest.NewRequestWithContext(
 				t.Context(), http.MethodPost, "/v1/orders", bytes.NewReader(b),
 			)
+			req.Header.Set("Content-Type", MediaTypeJSON)
 			req.Header.Set("Authorization", bearer(t, userID))
 			req.Header.Set(headerIdempotencyKey, uuid.NewV7().String())
 			resp := httptest.NewRecorder()
@@ -807,6 +852,7 @@ func TestCreateOrder_Idempotency(t *testing.T) {
 			t.Fatalf("marshal: %v", err)
 		}
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/orders", bytes.NewReader(b))
+		req.Header.Set("Content-Type", MediaTypeJSON)
 		req.Header.Set("Authorization", bearer(t, userID))
 		for _, key := range keys {
 			req.Header.Add(headerIdempotencyKey, key)
@@ -824,7 +870,13 @@ func TestCreateOrder_Idempotency(t *testing.T) {
 			if idem == "" {
 				t.Error("idempotency key not propagated to processor")
 			}
-			o := domain.Order{ID: domain.OrderID(orderID), UserID: u, ProductID: pid, Quantity: qty}
+			o := domain.Order{
+				ID:        domain.OrderID(orderID),
+				UserID:    u,
+				ProductID: pid,
+				Quantity:  qty,
+				UnitPrice: testMoney(),
+			}
 			return o, true, nil
 		}
 		rec := send(t, mux, idemKey)
@@ -1056,6 +1108,51 @@ func TestListOrders(t *testing.T) {
 	if page.NextCursor != lastID.String() {
 		t.Errorf("got nextCursor %q, want %q", page.NextCursor, lastID.String())
 	}
+}
+
+func TestListOrders_InvalidQuery(t *testing.T) {
+	mux, _ := setupTest(t)
+
+	for _, query := range []string{"limit=abc", "cursor=xyz"} {
+		t.Run(query, func(t *testing.T) {
+			req := newAuthorizedRequest(t, http.MethodGet, "/v1/orders?"+query, nil)
+			resp := httptest.NewRecorder()
+			mux.ServeHTTP(resp, req)
+
+			if resp.Code != http.StatusBadRequest {
+				t.Errorf("got status %d, want %d", resp.Code, http.StatusBadRequest)
+			}
+		})
+	}
+}
+
+// validAPIRequests returns one valid request to every endpoint.
+func validAPIRequests() []operation {
+	const (
+		id          = "0190a5a4-0000-7000-8000-000000000000"
+		productBody = `{"name":"a long enough name","price":{"minorAmount":100,"currency":"PLN"}}`
+		orderBody   = `{"productId":"` + id + `","quantity":1}`
+	)
+	return []operation{
+		{method: http.MethodGet, path: "/v1/products"},
+		{method: http.MethodPost, path: "/v1/products", body: productBody},
+		{method: http.MethodGet, path: "/v1/products/" + id},
+		{method: http.MethodPut, path: "/v1/products/" + id, body: productBody},
+		{method: http.MethodDelete, path: "/v1/products/" + id},
+		{method: http.MethodGet, path: "/v1/orders"},
+		{method: http.MethodPost, path: "/v1/orders", body: orderBody},
+		{method: http.MethodGet, path: "/v1/orders/" + id},
+	}
+}
+
+// newAuthorizedRequest returns a request with every header any endpoint asks for.
+func newAuthorizedRequest(t *testing.T, method, url string, body io.Reader) *http.Request {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, url, body)
+	req.Header.Set("Content-Type", MediaTypeJSON)
+	req.Header.Set("Authorization", bearer(t, uuid.NewV7()))
+	req.Header.Set(headerIdempotencyKey, uuid.NewV7().String())
+	return req
 }
 
 func bearer(t *testing.T, sub uuid.UUID) string {

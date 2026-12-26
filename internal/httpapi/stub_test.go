@@ -30,6 +30,27 @@ type stubProcessor struct {
 	findOrders func(context.Context, domain.UserID, domain.Cursor, int) (domain.OrderPage, error)
 }
 
+// failWith makes every call return err.
+func (s *stubProcessor) failWith(err error) {
+	s.create = func(context.Context, domain.Product) (domain.Product, error) { return domain.Product{}, err }
+	s.findByID = func(context.Context, domain.ProductID) (domain.Product, error) { return domain.Product{}, err }
+	s.findAll = func(context.Context, domain.Cursor, int) (domain.ProductPage, error) {
+		return domain.ProductPage{}, err
+	}
+	s.update = func(context.Context, domain.Product) (domain.Product, error) { return domain.Product{}, err }
+	s.delete = func(context.Context, domain.ProductID) error { return err }
+	s.createOrder = func(context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
+	) (domain.Order, bool, error) {
+		return domain.Order{}, false, err
+	}
+	s.findOrder = func(context.Context, domain.UserID, domain.OrderID) (domain.Order, error) {
+		return domain.Order{}, err
+	}
+	s.findOrders = func(context.Context, domain.UserID, domain.Cursor, int) (domain.OrderPage, error) {
+		return domain.OrderPage{}, err
+	}
+}
+
 func (s *stubProcessor) Create(ctx context.Context, p domain.Product) (domain.Product, error) {
 	return s.create(ctx, p)
 }

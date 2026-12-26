@@ -1,0 +1,506 @@
+openapi: 3.2.0
+info:
+  title: Storefront API
+  version: "1"
+  description: Manages a product catalog and takes orders.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: /
+tags:
+  - name: products
+    description: The catalog, open to everyone.
+  - name: orders
+    description: Orders are private to the caller who placed them.
+
+paths:
+  /v1/products:
+    get:
+      operationId: listProducts
+      summary: List products
+      tags: [products]
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of products
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProductPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      operationId: createProduct
+      summary: Create a product
+      tags: [products]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProduct"
+      responses:
+        "201":
+          description: The created product
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
+        "408":
+          $ref: "#/components/responses/BodyTimeout"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/products/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      operationId: getProduct
+      summary: Get a product
+      tags: [products]
+      security: []
+      responses:
+        "200":
+          description: The product
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    put:
+      operationId: updateProduct
+      summary: Change a product's name and price
+      description: Stock only changes when the product is ordered.
+      tags: [products]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProduct"
+      responses:
+        "200":
+          description: The updated product
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTimeout"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    delete:
+      operationId: deleteProduct
+      summary: Delete a product
+      tags: [products]
+      security: []
+      responses:
+        "200":
+          description: The product was deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The product has orders
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/orders:
+    get:
+      operationId: listOrders
+      summary: List your orders, newest first
+      tags: [orders]
+      security:
+        - bearer: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of orders
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrderPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    post:
+      operationId: createOrder
+      summary: Order a product
+      description: >-
+        Retrying with the same Idempotency-Key returns the first order instead of placing another.
+        Keys expire after 24 hours by default, and a key reused after that places a new order.
+      tags: [orders]
+      security:
+        - bearer: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Any unique value of printable ASCII characters, such as a UUID.
+          schema:
+            type: string
+            pattern: "^[ -~]+$"
+            minLength: 1
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrder"
+      responses:
+        "201":
+          description: The order, either new or replayed
+          headers:
+            Location:
+              required: true
+              description: Path of the order.
+              schema:
+                type: string
+            Idempotency-Replayed:
+              description: Present when the key was already used and the first order is returned.
+              schema:
+                type: string
+                enum: ["true"]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTimeout"
+        "409":
+          description: Not enough stock
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "422":
+          description: The quantity is out of range, or the key was already used with a different payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/orders/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    get:
+      operationId: getOrder
+      summary: Get one of your orders
+      tags: [orders]
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: The order
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: An HS256 token with an `exp` claim and the caller's UUID in `sub`. `make token` prints one.
+
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      description: Page size. Values above 200 are lowered to 200, and zero or less means the default.
+      schema:
+        type: integer
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      description: The nextCursor of the previous page. Leave it out to get the first page.
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: The request is malformed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+    Unauthorized:
+      description: The token is missing or invalid
+      headers:
+        WWW-Authenticate:
+          required: true
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+    CrossOrigin:
+      description: A browser sent the request from an origin that isn't allowed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+    NotFound:
+      description: No such resource
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+    BodyTimeout:
+      description: The request body took too long to arrive
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+    BodyTooLarge:
+      description: The request body is too large
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+    Unprocessable:
+      description: A field has a value that isn't allowed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+    InternalError:
+      description: Something went wrong on the server
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+    Unavailable:
+      description: A dependency is down or the request timed out, try again later
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+
+  schemas:
+    Message:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    Currency:
+      type: string
+      enum: [PLN, EUR, USD, GBP, CHF]
+    Money:
+      type: object
+      required: [minorAmount, currency]
+      properties:
+        minorAmount:
+          type: integer
+          format: int64
+          description: Amount in the smallest unit of the currency, such as cents.
+        currency:
+          $ref: "#/components/schemas/Currency"
+    Product:
+      type: object
+      required: [id, name, stock, price]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        stock:
+          type: integer
+          format: int64
+        price:
+          $ref: "#/components/schemas/Money"
+    ProductPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Product"
+        nextCursor:
+          type: string
+          format: uuid
+          description: Missing on the last page.
+    Order:
+      type: object
+      required: [id, productId, quantity, unitPrice, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        productId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          format: int64
+        unitPrice:
+          $ref: "#/components/schemas/Money"
+        createdAt:
+          type: string
+          format: date-time
+    OrderPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Order"
+        nextCursor:
+          type: string
+          format: uuid
+          description: Missing on the last page.
+
+    MoneyInput:
+      type: object
+      additionalProperties: false
+      required: [minorAmount, currency]
+      properties:
+        minorAmount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Amount in the smallest unit of the currency, such as cents.
+        currency:
+          $ref: "#/components/schemas/Currency"
+    CreateProduct:
+      type: object
+      additionalProperties: false
+      required: [name, price]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Must not contain NUL characters.
+        stock:
+          type: integer
+          format: int64
+          minimum: 0
+          default: 0
+        price:
+          $ref: "#/components/schemas/MoneyInput"
+    UpdateProduct:
+      type: object
+      additionalProperties: false
+      required: [name, price]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Must not contain NUL characters.
+        price:
+          $ref: "#/components/schemas/MoneyInput"
+    CreateOrder:
+      type: object
+      additionalProperties: false
+      required: [productId, quantity]
+      properties:
+        productId:
+          type: string
+          format: uuid
+        quantity:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 10000
