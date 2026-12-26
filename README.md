@@ -53,3 +53,13 @@ stock and sales from there. An event may arrive twice or late, but each sale sti
 replaces newer. Events that can't be processed go to a dead-letter topic.
 
 `make lag` shows how far behind the consumer is, and `make replay` reads the topic again and applies only what was missed.
+
+## Failure testing
+
+Tested by stopping each dependency on a running system.  
+No sale is lost or counted twice:
+
+* **One of three Kafka brokers down:** orders are unaffected, but events are briefly delayed
+* **Kafka fully down:** orders still succeed, and events wait in the outbox until Kafka is back
+* **PostgreSQL down:** orders fail with a 503, cached products still load, and the consumer keeps retrying
+* **Valkey down:** products load from PostgreSQL, but stock may be up to 5 minutes out of date once Valkey is back
