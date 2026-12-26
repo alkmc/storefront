@@ -42,13 +42,13 @@ down:
 	docker compose down
 
 migrate-up:
-	docker compose run --rm migrate up
+	docker compose run --build --rm migrate up
 
 migrate-down:
-	docker compose run --rm migrate down
+	docker compose run --build --rm migrate down
 
 migrate-status:
-	docker compose run --rm migrate status
+	docker compose run --build --rm migrate status
 
 token:
 	@set -a && . ./.env && go run ./cmd/token
