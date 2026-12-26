@@ -844,8 +844,8 @@ func TestCreateOrder(t *testing.T) {
 			}
 
 			if tt.expectedStatus == http.StatusCreated {
-				got := decodeJSON[createOrderResponse](t, resp.Body)
-				want := createOrderResponse{
+				got := decodeJSON[orderResponse](t, resp.Body)
+				want := orderResponse{
 					ID:        orderID,
 					ProductID: productID,
 					Quantity:  2,

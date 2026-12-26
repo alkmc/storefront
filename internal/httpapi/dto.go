@@ -22,13 +22,6 @@ type (
 		Items      []productResponse `json:"items"`
 		NextCursor string            `json:"nextCursor,omitempty"`
 	}
-	createOrderResponse struct {
-		ID        uuid.UUID `json:"id"`
-		ProductID uuid.UUID `json:"productId"`
-		Quantity  int64     `json:"quantity"`
-		UnitPrice moneyDTO  `json:"unitPrice"`
-		CreatedAt time.Time `json:"createdAt"`
-	}
 	orderResponse struct {
 		ID        uuid.UUID `json:"id"`
 		ProductID uuid.UUID `json:"productId"`
@@ -44,16 +37,6 @@ type (
 
 func toProductResponse(p domain.Product) productResponse {
 	return productResponse{ID: uuid.UUID(p.ID), Name: p.Name, Stock: p.Stock, Price: toMoneyDTO(p.Price)}
-}
-
-func toCreateOrderResponse(o domain.Order) createOrderResponse {
-	return createOrderResponse{
-		ID:        uuid.UUID(o.ID),
-		ProductID: uuid.UUID(o.ProductID),
-		Quantity:  o.Quantity,
-		UnitPrice: toMoneyDTO(o.UnitPrice),
-		CreatedAt: o.CreatedAt,
-	}
 }
 
 func toProductsPage(page domain.ProductPage) productsPage {

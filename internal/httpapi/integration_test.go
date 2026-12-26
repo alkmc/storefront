@@ -36,7 +36,7 @@ func TestIntegration_OrderIdempotency(t *testing.T) {
 	if got := first.Header().Get(headerIdempotencyReplayed); got != "" {
 		t.Errorf("first call set %s = %q, want unset", headerIdempotencyReplayed, got)
 	}
-	firstOrder := decodeJSON[createOrderResponse](t, first.Body)
+	firstOrder := decodeJSON[orderResponse](t, first.Body)
 
 	// same key and body replays the stored result verbatim
 	replay := postOrder(t, mux, user, productID, 2, key)
@@ -46,7 +46,7 @@ func TestIntegration_OrderIdempotency(t *testing.T) {
 	if got := replay.Header().Get(headerIdempotencyReplayed); got != "true" {
 		t.Errorf("replay %s = %q, want %q", headerIdempotencyReplayed, got, "true")
 	}
-	replayOrder := decodeJSON[createOrderResponse](t, replay.Body)
+	replayOrder := decodeJSON[orderResponse](t, replay.Body)
 	if diff := cmp.Diff(firstOrder, replayOrder); diff != "" {
 		t.Errorf("replay diverged (-first +replay):\n%s", diff)
 	}
@@ -205,7 +205,7 @@ func createProduct(t *testing.T, mux http.Handler, stock, price int64) uuid.UUID
 	return decodeJSON[productResponse](t, rec.Body).ID
 }
 
-func doPurchase(t *testing.T, mux http.Handler, sub, productID uuid.UUID, qty int64) createOrderResponse {
+func doPurchase(t *testing.T, mux http.Handler, sub, productID uuid.UUID, qty int64) orderResponse {
 	t.Helper()
 	body := fmt.Sprintf(`{"productId":%q,"quantity":%d}`, productID.String(), qty)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/orders", strings.NewReader(body))
@@ -216,7 +216,7 @@ func doPurchase(t *testing.T, mux http.Handler, sub, productID uuid.UUID, qty in
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create order: got %d: %s", rec.Code, rec.Body)
 	}
-	return decodeJSON[createOrderResponse](t, rec.Body)
+	return decodeJSON[orderResponse](t, rec.Body)
 }
 
 func doGet[T any](t *testing.T, mux http.Handler, sub uuid.UUID, url string, wantStatus int) T {

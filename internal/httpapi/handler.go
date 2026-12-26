@@ -245,7 +245,7 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	if replayed {
 		w.Header().Set(headerIdempotencyReplayed, "true")
 	}
-	respond(w, http.StatusCreated, toCreateOrderResponse(order))
+	respond(w, http.StatusCreated, toOrderResponse(order))
 }
 
 // respondServerError maps outages, timeouts and client disconnects to their status and logs them.

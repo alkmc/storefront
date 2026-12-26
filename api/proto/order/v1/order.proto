@@ -8,7 +8,7 @@ option features.field_presence = IMPLICIT;
 
 // OrderService exposes the authenticated caller's own orders.
 service OrderService {
-  // CreateOrder purchases a product for the caller and returns the order.
+  // CreateOrder purchases a product for the caller and requires idempotency-key metadata.
   rpc CreateOrder(CreateOrderRequest) returns (CreateOrderResponse);
   // ListOrders returns a keyset page of the caller's orders, newest first.
   rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
