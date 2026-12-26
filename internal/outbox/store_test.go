@@ -17,13 +17,13 @@ import (
 )
 
 func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
-	repo := newStore(pgtest.MigratedPool(t), noLog)
+	repo := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
 	ctx := t.Context()
 
 	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated, event.TypeCreated)
 
 	var published []event.Record
-	n, _, err := repo.DrainBatch(ctx, 10, 3, func(_ context.Context, r event.Record) error {
+	n, _, err := repo.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
 		published = append(published, r)
 		return nil
 	})
@@ -50,14 +50,14 @@ func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
 }
 
 func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
-	repo := newStore(pgtest.MigratedPool(t), noLog)
+	repo := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
 	ctx := t.Context()
 
 	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated)
 
 	// First row publishes, the second hits a "broker down" error: fail-fast.
 	var calls int
-	n, _, err := repo.DrainBatch(ctx, 10, 3, func(context.Context, event.Record) error {
+	n, _, err := repo.DrainBatch(ctx, func(context.Context, event.Record) error {
 		calls++
 		if calls == 2 {
 			return errors.New("broker down")
@@ -83,7 +83,7 @@ func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
 		t.Error("transient failure delayed next_attempt_at")
 	}
 
-	n, _, err = repo.DrainBatch(ctx, 10, 3, func(context.Context, event.Record) error { return nil })
+	n, _, err = repo.DrainBatch(ctx, func(context.Context, event.Record) error { return nil })
 	if err != nil || n != 1 {
 		t.Fatalf("redrain: got n=%d err=%v, want 1 <nil>", n, err)
 	}
@@ -91,14 +91,14 @@ func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
 
 // TestOutbox_DrainFinalizesAfterCancel stops the relay after the first publish, like a shutdown.
 func TestOutbox_DrainFinalizesAfterCancel(t *testing.T) {
-	repo := newStore(pgtest.MigratedPool(t), noLog)
+	repo := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated, event.TypeCreated)
 
 	var calls int
-	n, _, err := repo.DrainBatch(ctx, 10, 3, func(ctx context.Context, _ event.Record) error {
+	n, _, err := repo.DrainBatch(ctx, func(ctx context.Context, _ event.Record) error {
 		calls++
 		if calls == 1 {
 			cancel()
@@ -119,9 +119,9 @@ func TestOutbox_DrainFinalizesAfterCancel(t *testing.T) {
 }
 
 func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
-	repo := newStore(pgtest.MigratedPool(t), noLog)
-	ctx := t.Context()
 	const maxAttempts = 2
+	repo := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: maxAttempts}, noLog)
+	ctx := t.Context()
 
 	seedOutboxRows(t, repo, event.TypeCreated, event.TypeUpdated)
 	poisonCreated := func(_ context.Context, r event.Record) error {
@@ -132,7 +132,7 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 	}
 
 	// Poison does not stop the batch and costs an attempt with backoff.
-	n, _, err := repo.DrainBatch(ctx, 10, maxAttempts, poisonCreated)
+	n, _, err := repo.DrainBatch(ctx, poisonCreated)
 	if err != nil {
 		t.Fatalf("drain: %v", err)
 	}
@@ -151,13 +151,13 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 	}
 
 	// Not due yet: nothing to claim.
-	if n, _, err := repo.DrainBatch(ctx, 10, maxAttempts, poisonCreated); n != 0 || err != nil {
+	if n, _, err := repo.DrainBatch(ctx, poisonCreated); n != 0 || err != nil {
 		t.Fatalf("backed-off drain: got n=%d err=%v, want 0 <nil>", n, err)
 	}
 
 	// At maxAttempts the row moves to outbox_dead with its last error.
 	makeOutboxDue(t, repo)
-	if _, _, err := repo.DrainBatch(ctx, 10, maxAttempts, poisonCreated); err != nil {
+	if _, _, err := repo.DrainBatch(ctx, poisonCreated); err != nil {
 		t.Fatalf("final drain: %v", err)
 	}
 	if rows := outboxState(t, repo); len(rows) != 0 {
@@ -183,14 +183,14 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 
 // TestOutbox_DrainSkipsLockedRows drains beside an open claim, with a deadline so a lock wait fails.
 func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
-	repo := newStore(pgtest.MigratedPool(t), noLog)
+	repo := newStore(pgtest.MigratedPool(t), Config{BatchSize: 1, MaxAttempts: 3}, noLog)
 	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated)
 	held := holdClaim(t, repo)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var published uuid.UUID
-	n, _, err := repo.DrainBatch(ctx, 1, 3, func(_ context.Context, r event.Record) error {
+	n, _, err := repo.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
 		published = r.MessageID
 		return nil
 	})

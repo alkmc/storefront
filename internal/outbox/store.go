@@ -32,19 +32,25 @@ type failedRow struct {
 type pgStore struct {
 	pool    *pgxpool.Pool
 	queries *db.Queries
+	cfg     Config
 	log     *slog.Logger
 }
 
 // newStore returns a pgStore that claims and settles rows through the pool.
-func newStore(pool *pgxpool.Pool, log *slog.Logger) *pgStore {
-	return new(pgStore{pool: pool, queries: db.New(pool), log: log})
+func newStore(pool *pgxpool.Pool, cfg Config, log *slog.Logger) *pgStore {
+	return new(pgStore{
+		pool:    pool,
+		queries: db.New(pool),
+		cfg:     cfg,
+		log:     log,
+	},
+	)
 }
 
 // DrainBatch claims, publishes, and settles due outbox rows in one tx, the row locks are the claim.
 // The bool reports a full claim, meaning more rows are likely waiting.
 func (s *pgStore) DrainBatch(
 	ctx context.Context,
-	batchSize, maxAttempts int,
 	publish func(context.Context, event.Record) error,
 ) (int, bool, error) {
 	tx, err := s.pool.Begin(ctx)
@@ -56,13 +62,13 @@ func (s *pgStore) DrainBatch(
 	}()
 
 	q := s.queries.WithTx(tx)
-	batch, err := claimOutbox(ctx, q, batchSize)
+	batch, err := claimOutbox(ctx, q, s.cfg.BatchSize)
 	if err != nil || len(batch) == 0 {
 		return 0, false, err
 	}
 
 	sent, failed := publishBatch(ctx, batch, publish)
-	retry, dead, transientErr := classifyFailures(failed, maxAttempts)
+	retry, dead, transientErr := classifyFailures(failed, s.cfg.MaxAttempts)
 
 	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
 	defer cancel()
@@ -80,10 +86,11 @@ func (s *pgStore) DrainBatch(
 		return 0, false, fmt.Errorf("outbox commit: %w", err)
 	}
 
-	s.logRetries(ctx, retry, maxAttempts)
-	s.logDeadLetters(ctx, dead, maxAttempts)
+	s.logRetries(ctx, retry)
+	s.logDeadLetters(ctx, dead)
 
-	return len(sent), len(batch) == batchSize, transientErr
+	full := len(batch) == s.cfg.BatchSize
+	return len(sent), full, transientErr
 }
 
 // Insert stores one pending event and wakes the relay once the caller's tx commits.
@@ -143,18 +150,18 @@ func classifyFailures(failed []failedRow, maxAttempts int) (retry, dead []failed
 }
 
 // logRetries warns only because the backoff delivers these rows without anyone stepping in.
-func (s *pgStore) logRetries(ctx context.Context, rows []failedRow, maxAttempts int) {
+func (s *pgStore) logRetries(ctx context.Context, rows []failedRow) {
 	for _, f := range rows {
 		s.log.LogAttrs(ctx, slog.LevelWarn, "outbox event undeliverable, retry scheduled",
-			failureAttrs(f, maxAttempts)...)
+			failureAttrs(f, s.cfg.MaxAttempts)...)
 	}
 }
 
 // logDeadLetters logs at error because only a manual replay delivers a dead-lettered row.
-func (s *pgStore) logDeadLetters(ctx context.Context, rows []failedRow, maxAttempts int) {
+func (s *pgStore) logDeadLetters(ctx context.Context, rows []failedRow) {
 	for _, f := range rows {
 		s.log.LogAttrs(ctx, slog.LevelError, "outbox event moved to outbox_dead",
-			failureAttrs(f, maxAttempts)...)
+			failureAttrs(f, s.cfg.MaxAttempts)...)
 	}
 }
 

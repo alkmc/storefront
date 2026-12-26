@@ -20,7 +20,7 @@ const (
 type (
 	// drainer claims, publishes, and settles a batch of pending rows, reporting whether the claim was full.
 	drainer interface {
-		DrainBatch(ctx context.Context, batchSize, maxAttempts int,
+		DrainBatch(ctx context.Context,
 			publish func(context.Context, event.Record) error,
 		) (published int, morePending bool, err error)
 	}
@@ -44,11 +44,11 @@ type (
 	}
 	// Relay drains the outbox to the publisher, woken by NOTIFY with a poll fallback.
 	Relay struct {
-		store    drainer
-		listener waiter
-		pub      publisher
-		cfg      Config
-		log      *slog.Logger
+		store     drainer
+		listener  waiter
+		publisher publisher
+		cfg       Config
+		log       *slog.Logger
 	}
 )
 
@@ -56,7 +56,11 @@ type (
 func New(pool *pgxpool.Pool, listener waiter, pub publisher, cfg Config, log *slog.Logger,
 ) *Relay {
 	return new(Relay{
-		store: newStore(pool, log), listener: listener, pub: pub, cfg: cfg, log: log,
+		store:     newStore(pool, cfg, log),
+		listener:  listener,
+		publisher: pub,
+		cfg:       cfg,
+		log:       log,
 	})
 }
 
@@ -109,21 +113,21 @@ func (r *Relay) drain(ctx context.Context) (published int, morePending bool, err
 	if err := r.connectWithTimeout(ctx); err != nil {
 		return 0, false, err
 	}
-	return r.store.DrainBatch(ctx, r.cfg.BatchSize, r.cfg.MaxAttempts, r.publishWithTimeout)
+	return r.store.DrainBatch(ctx, r.publishWithTimeout)
 }
 
 // connectWithTimeout bounds a dial by PublishTimeout, so an unresponsive broker cannot hang the relay.
 func (r *Relay) connectWithTimeout(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.PublishTimeout)
 	defer cancel()
-	return r.pub.Connect(ctx)
+	return r.publisher.Connect(ctx)
 }
 
 // publishWithTimeout keeps a hung broker from pinning the relay's claim tx.
 func (r *Relay) publishWithTimeout(ctx context.Context, rec event.Record) error {
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.PublishTimeout)
 	defer cancel()
-	return r.pub.Publish(ctx, rec)
+	return r.publisher.Publish(ctx, rec)
 }
 
 // pause sleeps for the full d unless ctx is canceled.

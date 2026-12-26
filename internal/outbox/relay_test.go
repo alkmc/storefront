@@ -11,15 +11,19 @@ import (
 	"time"
 )
 
-// epsilon is the timing slack used to pin exact backoff deadlines.
-const epsilon = 100 * time.Millisecond
+const (
+	// epsilon is the timing slack used to pin exact backoff deadlines.
+	epsilon = 100 * time.Millisecond
+	// testBatchSize is the count fakeDrainer reports as a full claim.
+	testBatchSize = 5
+)
 
 var (
 	errDrain = errors.New("drain failed")
 	noLog    = slog.New(slog.DiscardHandler)
 )
 
-func TestRelay(t *testing.T) {
+func TestRelay_Run(t *testing.T) {
 	t.Run("StandardPolling", func(t *testing.T) {
 		fd := &fakeDrainer{batchSizes: []int{0, 0}}
 		cfg := testConfig()
@@ -33,7 +37,7 @@ func TestRelay(t *testing.T) {
 	})
 
 	t.Run("FullBatch", func(t *testing.T) {
-		fd := &fakeDrainer{batchSizes: []int{5, 5, 0}}
+		fd := &fakeDrainer{batchSizes: []int{testBatchSize, testBatchSize, 0}}
 		runRelay(t, fd, &fakeListener{}, &fakePublisher{}, testConfig(), func(t *testing.T) {
 			// Full batches re-drain immediately: all 3 land before settle, no sleep.
 			synctest.Wait()
@@ -59,7 +63,7 @@ func TestRelay(t *testing.T) {
 
 	t.Run("WakeupErrorFallsBackToSleep", func(t *testing.T) {
 		fd := &fakeDrainer{}
-		fl := &fakeListener{errs: []error{errors.New("listen failed")}}
+		fl := &fakeListener{failures: 1}
 		cfg := testConfig()
 		runRelay(t, fd, fl, &fakePublisher{}, cfg, func(t *testing.T) {
 			synctest.Wait()
@@ -185,7 +189,7 @@ func TestRelay(t *testing.T) {
 	})
 
 	t.Run("FullClaimWithErrorBacksOff", func(t *testing.T) {
-		fd := &fakeDrainer{batchSizes: []int{5}}
+		fd := &fakeDrainer{batchSizes: []int{testBatchSize}}
 		pub := &fakePublisher{failAfter: 2} // first 2 succeed, 3rd fails
 		runRelay(t, fd, &fakeListener{}, pub, testConfig(), func(t *testing.T) {
 			synctest.Wait()
@@ -206,7 +210,7 @@ func TestRelay(t *testing.T) {
 			done := make(chan error, 1)
 
 			fl := &fakeListener{wake: make(chan struct{})}
-			r := new(Relay{store: fd, listener: fl, pub: &fakePublisher{}, cfg: cfg, log: noLog})
+			r := testRelay(fd, fl, &fakePublisher{}, cfg, noLog)
 			go func() {
 				done <- r.Run(ctx)
 			}()
@@ -238,9 +242,7 @@ func TestRelay(t *testing.T) {
 
 			var logs bytes.Buffer
 			log := slog.New(slog.NewTextHandler(&logs, nil))
-			r := new(Relay{
-				store: blockingDrainer{}, listener: &fakeListener{}, pub: &fakePublisher{}, cfg: testConfig(), log: log,
-			})
+			r := testRelay(blockingDrainer{}, &fakeListener{}, &fakePublisher{}, testConfig(), log)
 			if err := r.Run(ctx); err != nil {
 				t.Errorf("run = %v, want nil on shutdown", err)
 			}
@@ -252,7 +254,12 @@ func TestRelay(t *testing.T) {
 }
 
 func testConfig() Config {
-	return Config{BatchSize: 5, PollInterval: 5 * time.Second, PublishTimeout: 5 * time.Second}
+	return Config{PollInterval: 5 * time.Second, PublishTimeout: 5 * time.Second}
+}
+
+// testRelay builds a Relay on a fake store, which New does not accept.
+func testRelay(store drainer, listener waiter, pub publisher, cfg Config, log *slog.Logger) *Relay {
+	return new(Relay{store: store, listener: listener, publisher: pub, cfg: cfg, log: log})
 }
 
 // runRelay runs body in a synctest bubble with a started relay and a cancelable ctx.
@@ -265,7 +272,7 @@ func runRelay(
 		fl.wake = make(chan struct{})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		r := new(Relay{store: fd, listener: fl, pub: pub, cfg: cfg, log: noLog})
+		r := testRelay(fd, fl, pub, cfg, noLog)
 		go func() { _ = r.Run(ctx) }()
 		body(t)
 	})

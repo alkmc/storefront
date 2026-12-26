@@ -20,9 +20,9 @@ type (
 	}
 	fakeListener struct {
 		counter
-		wake   chan struct{}
-		errs   []error
-		closes counter
+		wake     chan struct{}
+		failures int64
+		closes   counter
 	}
 	fakePublisher struct {
 		counter
@@ -43,13 +43,14 @@ func (c *counter) callCount() int64 {
 }
 
 func (f *fakeDrainer) DrainBatch(
-	ctx context.Context, batchSize, _ int, publish func(context.Context, event.Record) error,
+	ctx context.Context,
+	publish func(context.Context, event.Record) error,
 ) (int, bool, error) {
 	count, err := f.result(int(f.inc()))
 	if err != nil {
 		return 0, false, err
 	}
-	full := count == batchSize
+	full := count == testBatchSize
 	published := 0
 	for range count {
 		if err := publish(ctx, event.Record{}); err != nil {
@@ -76,7 +77,6 @@ type blockingDrainer struct{}
 
 func (blockingDrainer) DrainBatch(
 	ctx context.Context,
-	_, _ int,
 	_ func(context.Context, event.Record) error,
 ) (int, bool, error) {
 	<-ctx.Done()
@@ -85,10 +85,10 @@ func (blockingDrainer) DrainBatch(
 
 // Await mimics the store listener: a wake signal or the timeout ends the wait.
 func (f *fakeListener) Await(ctx context.Context, timeout time.Duration) error {
-	i := int(f.inc()) - 1
-	if i < len(f.errs) && f.errs[i] != nil {
-		return f.errs[i]
+	if f.inc() <= f.failures {
+		return errors.New("listen error")
 	}
+
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
