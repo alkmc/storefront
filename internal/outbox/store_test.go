@@ -16,6 +16,13 @@ import (
 	"github.com/alkmc/storefront/internal/pg/pgtest"
 )
 
+type outboxRowState struct {
+	messageID uuid.UUID
+	eventType string
+	attempts  int32
+	due       bool
+}
+
 func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
 	repo := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
 	ctx := t.Context()
@@ -23,7 +30,7 @@ func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
 	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated, event.TypeCreated)
 
 	var published []event.Record
-	n, _, err := repo.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
+	n, full, err := repo.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
 		published = append(published, r)
 		return nil
 	})
@@ -32,6 +39,9 @@ func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
 	}
 	if n != 3 || len(published) != 3 {
 		t.Fatalf("got n=%d published=%d, want 3", n, len(published))
+	}
+	if full {
+		t.Error("a partial batch was reported as full")
 	}
 	for i, r := range published {
 		if r.MessageID == uuid.Nil() {
@@ -190,7 +200,7 @@ func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var published uuid.UUID
-	n, _, err := repo.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
+	n, full, err := repo.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
 		published = r.MessageID
 		return nil
 	})
@@ -200,13 +210,9 @@ func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
 	if published == held {
 		t.Errorf("published %v, which another relay holds", held)
 	}
-}
-
-type outboxRowState struct {
-	messageID uuid.UUID
-	eventType string
-	attempts  int32
-	due       bool
+	if !full {
+		t.Error("a full batch was reported as partial")
+	}
 }
 
 // outboxState returns all outbox rows in id order.
@@ -223,7 +229,9 @@ func outboxState(t *testing.T, repo *pgStore) []outboxRowState {
 	var out []outboxRowState
 	for rows.Next() {
 		var r outboxRowState
-		if err := rows.Scan(&r.messageID, &r.eventType, &r.attempts, &r.due); err != nil {
+		if err := rows.Scan(
+			&r.messageID, &r.eventType, &r.attempts, &r.due,
+		); err != nil {
 			t.Fatalf("scan outbox: %v", err)
 		}
 		out = append(out, r)
@@ -244,7 +252,9 @@ func seedOutboxRows(t *testing.T, repo *pgStore, eventTypes ...string) {
 	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
 
 	for i, typ := range eventTypes {
-		if err := Insert(t.Context(), tx, event.Event{EventID: uuid.NewV7(), Type: typ}); err != nil {
+		if err := Insert(
+			t.Context(), tx, event.Event{EventID: uuid.NewV7(), Type: typ},
+		); err != nil {
 			t.Fatalf("seed outbox row %d: %v", i, err)
 		}
 	}
