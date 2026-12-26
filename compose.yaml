@@ -37,7 +37,7 @@ services:
 
   valkey:
     image: valkey/valkey:9.2
-    command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD}"]
+    command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD}", "--save", ""]
     environment:
       VALKEYCLI_AUTH: ${VALKEY_PASSWORD}
     ports:
