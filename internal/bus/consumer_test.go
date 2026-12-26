@@ -45,9 +45,10 @@ func TestConsumer_SettlesRecords(t *testing.T) {
 
 	outcomes := make(chan error, 1)
 	defer close(outcomes)
-	startConsumer(t.Context(), broker, func(context.Context, event.Event) error { return <-outcomes })
+	startConsumer(t, broker, func(context.Context, event.Event) error { return <-outcomes })
 
 	for i, step := range steps {
+		t.Logf("step %d: waiting for %v", i, step.wantAck)
 		outcomes <- step.outcome
 		if got := receive(t, acks, deliveryTimeout); got != step.wantAck {
 			t.Fatalf("ack %d after outcome %v = %v, want %v", i, step.outcome, got, step.wantAck)
@@ -61,7 +62,7 @@ func TestConsumer_RejectsUndecodablePayload(t *testing.T) {
 	broker := fakeBroker(t)
 	acks := watchAcks(broker)
 	publish(t, broker, []byte("{"))
-	startConsumer(t.Context(), broker, func(context.Context, event.Event) error {
+	startConsumer(t, broker, func(context.Context, event.Event) error {
 		t.Error("handler called")
 		return nil
 	})
@@ -83,27 +84,29 @@ func TestConsumer_StopsOnHungBroker(t *testing.T) {
 		return req.ResponseKind(), nil, false
 	})
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := startConsumer(ctx, broker, func(context.Context, event.Event) error {
+	stop, done := startConsumer(t, broker, func(context.Context, event.Event) error {
 		return errors.New("database down")
 	})
 	receive(t, hung, deliveryTimeout)
-	cancel()
+	stop()
 	receive(t, done, stopGracePeriod)
 }
 
-// startConsumer runs a Consumer until ctx is canceled, then closes done.
+// startConsumer runs a Consumer until stop is called or the test ends.
 func startConsumer(
-	ctx context.Context, broker *kfake.Cluster, handler Handler,
-) (done <-chan struct{}) {
+	t *testing.T, broker *kfake.Cluster, handler Handler,
+) (stop context.CancelFunc, done <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
 	dropDeadLetterConfig(broker)
+	log := slog.New(slog.NewTextHandler(t.Output(), nil))
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		NewConsumer(broker.ListenAddrs(), "test", handler, slog.New(slog.DiscardHandler)).Run(ctx)
+		NewConsumer(broker.ListenAddrs(), "test", handler, log).Run(ctx)
 	}()
-	return stopped
+	t.Cleanup(func() { <-stopped })
+	return cancel, stopped
 }
 
 // receive fails the test if nothing arrives in time.
@@ -123,11 +126,12 @@ func dropDeadLetterConfig(broker *kfake.Cluster) {
 	broker.ControlKey(int16(kmsg.IncrementalAlterConfigs),
 		func(req kmsg.Request) (kmsg.Response, error, bool) {
 			if alter, ok := req.(*kmsg.IncrementalAlterConfigsRequest); ok {
-				resource := &alter.Resources[0]
-				resource.Configs = slices.DeleteFunc(resource.Configs,
-					func(c kmsg.IncrementalAlterConfigsRequestResourceConfig) bool {
-						return strings.HasPrefix(c.Name, "errors.deadletterqueue.")
-					})
+				for i, resource := range alter.Resources {
+					alter.Resources[i].Configs = slices.DeleteFunc(resource.Configs,
+						func(c kmsg.IncrementalAlterConfigsRequestResourceConfig) bool {
+							return strings.HasPrefix(c.Name, "errors.deadletterqueue.")
+						})
+				}
 			}
 			return req.ResponseKind(), nil, false
 		})
@@ -136,18 +140,27 @@ func dropDeadLetterConfig(broker *kfake.Cluster) {
 // watchAcks reports each ack, sent on its own or along with the next fetch.
 func watchAcks(broker *kfake.Cluster) <-chan kgo.AckStatus {
 	acks := make(chan kgo.AckStatus)
+	report := func(statuses []int8) {
+		for _, status := range statuses {
+			acks <- kgo.AckStatus(status)
+		}
+	}
 	broker.Control(func(req kmsg.Request) (kmsg.Response, error, bool) {
 		switch r := req.(type) {
 		case *kmsg.ShareAcknowledgeRequest:
 			for _, topic := range r.Topics {
-				for _, batch := range topic.Partitions[0].AcknowledgementBatches {
-					acks <- kgo.AckStatus(batch.AcknowledgeTypes[0])
+				for _, partition := range topic.Partitions {
+					for _, batch := range partition.AcknowledgementBatches {
+						report(batch.AcknowledgeTypes)
+					}
 				}
 			}
 		case *kmsg.ShareFetchRequest:
 			for _, topic := range r.Topics {
-				for _, batch := range topic.Partitions[0].AcknowledgementBatches {
-					acks <- kgo.AckStatus(batch.AcknowledgeTypes[0])
+				for _, partition := range topic.Partitions {
+					for _, batch := range partition.AcknowledgementBatches {
+						report(batch.AcknowledgeTypes)
+					}
 				}
 			}
 		}
