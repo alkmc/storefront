@@ -34,6 +34,12 @@ jobs:
         with:
           version: v2.16.0
           args: --timeout=5m
+      - name: Set up sqlc
+        uses: sqlc-dev/setup-sqlc@bac53b7fb28c039a6c7f5736fd1e89744021bdd6 # v5.0.0
+        with:
+          sqlc-version: 1.32.0
+      - name: Check generated queries are up to date
+        run: sqlc diff
 
   test-build:
     name: Test & Build
