@@ -51,3 +51,5 @@ There are sample requests in [`api/api.rest`](api/api.rest).
 Every product change goes from the outbox to Kafka, and a second service, `event-consumer`, builds its own view of
 stock and sales from there. An event may arrive twice or late, but each sale still counts once and old stock never
 replaces newer. Events that can't be processed go to a dead-letter topic.
+
+`make lag` shows how far behind the consumer is, and `make replay` reads the topic again and applies only what was missed.
