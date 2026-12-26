@@ -1,4 +1,4 @@
-.PHONY: build test integration fmt fix lint deadcode vuln proto sqlc sqlc-diff up down logs migrate-up migrate-down migrate-status token lag replay
+.PHONY: build test integration fmt fix lint deadcode vuln proto sqlc sqlc-diff up down migrate-up migrate-down migrate-status token lag
 
 build:
 	go build ./...
@@ -27,20 +27,19 @@ vuln:
 proto:
 	buf generate --template api/buf.gen.yaml api
 
+sqlc := go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0
+
 sqlc:
-	go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0 generate
+	$(sqlc) generate
 
 sqlc-diff:
-	go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0 diff
+	$(sqlc) diff
 
 up:
 	docker compose up --build -d
 
 down:
 	docker compose down
-
-logs:
-	docker compose logs -f
 
 migrate-up:
 	docker compose run --rm migrate up
@@ -54,14 +53,6 @@ migrate-status:
 token:
 	@set -a && . ./.env && go run ./cmd/token
 
-# The consumer's share group, as seen by Kafka's own CLI.
-share_groups := docker compose exec kafka-1 /opt/kafka/bin/kafka-share-groups.sh \
-	--bootstrap-server localhost:9092 --group storefront.inventory
-
 lag:
-	$(share_groups) --describe
+	kaf -b localhost:29092 group describe storefront.inventory
 
-replay:
-	docker compose stop event-consumer
-	$(share_groups) --reset-offsets --topic storefront.product --to-earliest --execute
-	docker compose start event-consumer
