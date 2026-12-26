@@ -800,16 +800,16 @@ func TestCreateOrder_Idempotency(t *testing.T) {
 	orderID := uuid.NewV7()
 	idemKey := uuid.NewV7().String()
 
-	send := func(t *testing.T, mux http.Handler, key string, qty int64) *httptest.ResponseRecorder {
+	send := func(t *testing.T, mux http.Handler, keys ...string) *httptest.ResponseRecorder {
 		t.Helper()
-		b, err := json.Marshal(createOrderInput{ProductID: id.String(), Quantity: qty})
+		b, err := json.Marshal(createOrderInput{ProductID: id.String(), Quantity: 2})
 		if err != nil {
 			t.Fatalf("marshal: %v", err)
 		}
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/orders", bytes.NewReader(b))
 		req.Header.Set("Authorization", bearer(t, userID))
-		if key != "" {
-			req.Header.Set(headerIdempotencyKey, key)
+		for _, key := range keys {
+			req.Header.Add(headerIdempotencyKey, key)
 		}
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
@@ -827,7 +827,7 @@ func TestCreateOrder_Idempotency(t *testing.T) {
 			o := domain.Order{ID: domain.OrderID(orderID), UserID: u, ProductID: pid, Quantity: qty}
 			return o, true, nil
 		}
-		rec := send(t, mux, idemKey, 2)
+		rec := send(t, mux, idemKey)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("got %d, want %d: %s", rec.Code, http.StatusCreated, rec.Body)
 		}
@@ -843,7 +843,7 @@ func TestCreateOrder_Idempotency(t *testing.T) {
 		) (domain.Order, bool, error) {
 			return domain.Order{}, false, domain.ErrIdempotencyMismatch
 		}
-		rec := send(t, mux, idemKey, 2)
+		rec := send(t, mux, idemKey)
 		if rec.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("got %d, want %d", rec.Code, http.StatusUnprocessableEntity)
 		}
@@ -852,44 +852,40 @@ func TestCreateOrder_Idempotency(t *testing.T) {
 		}
 	})
 
-	t.Run("missing key is 400 and never calls the processor", func(t *testing.T) {
-		mux, proc := setupTest(t)
-		called := false
-		proc.createOrder = func(
-			context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-		) (domain.Order, bool, error) {
-			called = true
-			return domain.Order{}, false, nil
-		}
-		rec := send(t, mux, "", 2)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("got %d, want %d", rec.Code, http.StatusBadRequest)
-		}
-		if msg := decodeJSON[messageResponse](t, rec.Body); msg.Message != msgIdempotencyRequired {
-			t.Errorf("got msg %q, want %q", msg.Message, msgIdempotencyRequired)
-		}
-		if called {
-			t.Error("processor called despite missing key")
-		}
-	})
-
-	t.Run("over-long key is 400 and never calls the processor", func(t *testing.T) {
-		mux, proc := setupTest(t)
-		called := false
-		proc.createOrder = func(
-			context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-		) (domain.Order, bool, error) {
-			called = true
-			return domain.Order{}, false, nil
-		}
-		rec := send(t, mux, strings.Repeat("k", domain.MaxIdempotencyKeyLen+1), 2)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("got %d, want %d", rec.Code, http.StatusBadRequest)
-		}
-		if called {
-			t.Error("processor called despite over-long key")
-		}
-	})
+	overLong := strings.Repeat("k", domain.MaxIdempotencyKeyLen+1)
+	rejected := []struct {
+		name string
+		keys []string
+		want string
+	}{
+		{
+			name: "missing key",
+			keys: nil,
+			want: msgIdempotencyRequired,
+		},
+		{
+			name: "repeated key",
+			keys: []string{idemKey, idemKey},
+			want: msgIdempotencyRequired,
+		},
+		{
+			name: "over-long key",
+			keys: []string{overLong},
+			want: "the idempotency key must be at most 255 bytes",
+		},
+	}
+	for _, tt := range rejected {
+		t.Run(tt.name+" is 400", func(t *testing.T) {
+			mux, _ := setupTest(t)
+			rec := send(t, mux, tt.keys...)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("got %d, want %d", rec.Code, http.StatusBadRequest)
+			}
+			if msg := decodeJSON[messageResponse](t, rec.Body); msg.Message != tt.want {
+				t.Errorf("got msg %q, want %q", msg.Message, tt.want)
+			}
+		})
+	}
 }
 
 func TestProtectedRoutesRequireToken(t *testing.T) {

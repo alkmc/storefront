@@ -34,7 +34,7 @@ const (
 	headerIdempotencyKey      = "Idempotency-Key"
 	headerIdempotencyReplayed = "Idempotency-Replayed"
 	msgIdempotencyMismatch    = "idempotency key reused with different payload"
-	msgIdempotencyRequired    = "Idempotency-Key header is required"
+	msgIdempotencyRequired    = "exactly one Idempotency-Key header is required"
 )
 
 var (

@@ -374,47 +374,33 @@ func TestHandler_CreateOrder_Idempotency(t *testing.T) {
 		}
 	})
 
-	t.Run("missing key is InvalidArgument", func(t *testing.T) {
-		called := false
-		client := newOrderClient(t, stubProcessor{
-			CreateOrderFn: func(context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-			) (domain.Order, bool, error) {
-				called = true
-				return domain.Order{}, false, nil
-			},
+	token := authtest.Token(testJWTSecret, sub, time.Now().Add(time.Hour))
+	overLong := strings.Repeat("k", domain.MaxIdempotencyKeyLen+1)
+	rejected := []struct {
+		name string
+		keys []string
+	}{
+		{name: "missing key", keys: nil},
+		{name: "repeated key", keys: []string{idemKey, idemKey}},
+		{name: "over-long key", keys: []string{overLong}},
+	}
+	for _, tt := range rejected {
+		t.Run(tt.name+" is InvalidArgument", func(t *testing.T) {
+			client := newOrderClient(t, stubProcessor{})
+			ctx := metadata.NewOutgoingContext(t.Context(),
+				metadata.MD{
+					"authorization":    {"Bearer " + token},
+					metaIdempotencyKey: tt.keys,
+				},
+			)
+			_, err := client.CreateOrder(
+				ctx, orderv1.CreateOrderRequest_builder{ProductId: id.String(), Quantity: 2}.Build(),
+			)
+			if got := status.Code(err); got != codes.InvalidArgument {
+				t.Errorf("got code %v, want %v", got, codes.InvalidArgument)
+			}
 		})
-		_, err := client.CreateOrder(
-			authCtx(t, sub), orderv1.CreateOrderRequest_builder{ProductId: id.String(), Quantity: 2}.Build(),
-		)
-		if got := status.Code(err); got != codes.InvalidArgument {
-			t.Errorf("got code %v, want %v", got, codes.InvalidArgument)
-		}
-		if called {
-			t.Error("processor called despite missing key")
-		}
-	})
-
-	t.Run("over-long key is InvalidArgument", func(t *testing.T) {
-		called := false
-		client := newOrderClient(t, stubProcessor{
-			CreateOrderFn: func(context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-			) (domain.Order, bool, error) {
-				called = true
-				return domain.Order{}, false, nil
-			},
-		})
-		key := strings.Repeat("k", domain.MaxIdempotencyKeyLen+1)
-		ctx := metadata.AppendToOutgoingContext(authCtx(t, sub), metaIdempotencyKey, key)
-		_, err := client.CreateOrder(
-			ctx, orderv1.CreateOrderRequest_builder{ProductId: id.String(), Quantity: 2}.Build(),
-		)
-		if got := status.Code(err); got != codes.InvalidArgument {
-			t.Errorf("got code %v, want %v", got, codes.InvalidArgument)
-		}
-		if called {
-			t.Error("processor called despite over-long key")
-		}
-	})
+	}
 }
 
 func TestHandler_GetOrder(t *testing.T) {

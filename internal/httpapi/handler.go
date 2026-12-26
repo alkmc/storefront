@@ -343,19 +343,17 @@ func (h *Handler) ListOrders(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, toOrdersPage(page))
 }
 
-// idempotencyFromHeader reads the required Idempotency-Key header.
-// A missing, empty, or over-long key is a client error.
+// idempotencyFromHeader rejects a repeated header, since a proxy may join the values into a new key.
 func idempotencyFromHeader(r *http.Request) (domain.IdempotencyKey, error) {
-	key := r.Header.Get(headerIdempotencyKey)
-	if key == "" {
+	vals := r.Header.Values(headerIdempotencyKey)
+	if len(vals) != 1 {
 		return "", errors.New(msgIdempotencyRequired)
 	}
-	if len(key) > domain.MaxIdempotencyKeyLen {
-		return "", fmt.Errorf(
-			"%s must be at most %d bytes", headerIdempotencyKey, domain.MaxIdempotencyKeyLen,
-		)
+	key := domain.IdempotencyKey(vals[0])
+	if err := key.Validate(); err != nil {
+		return "", err
 	}
-	return domain.IdempotencyKey(key), nil
+	return key, nil
 }
 
 func parseLimit(raw string) (int, error) {

@@ -238,26 +238,17 @@ func (h *Handler) ListOrders(
 	}.Build(), nil
 }
 
-// idempotencyFromMetadata reads the idempotency-key metadata, rejecting a missing, empty, or over-long key.
+// idempotencyFromMetadata rejects a repeated key, since a proxy may join the values into a new one.
 func idempotencyFromMetadata(ctx context.Context) (domain.IdempotencyKey, error) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
+	vals := metadata.ValueFromIncomingContext(ctx, metaIdempotencyKey)
+	if len(vals) != 1 {
 		return "", status.Errorf(
-			codes.InvalidArgument, "%s metadata is required", metaIdempotencyKey,
+			codes.InvalidArgument, "exactly one %s metadata value is required", metaIdempotencyKey,
 		)
 	}
-	vals := md.Get(metaIdempotencyKey)
-	if len(vals) == 0 || vals[0] == "" {
-		return "", status.Errorf(
-			codes.InvalidArgument, "%s metadata is required", metaIdempotencyKey,
-		)
+	key := domain.IdempotencyKey(vals[0])
+	if err := key.Validate(); err != nil {
+		return "", status.Error(codes.InvalidArgument, err.Error())
 	}
-	key := vals[0]
-	if len(key) > domain.MaxIdempotencyKeyLen {
-		return "", status.Errorf(
-			codes.InvalidArgument,
-			"%s must be at most %d bytes", metaIdempotencyKey, domain.MaxIdempotencyKeyLen,
-		)
-	}
-	return domain.IdempotencyKey(key), nil
+	return key, nil
 }
