@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -15,9 +16,23 @@ import (
 // ErrInvalidToken covers every verification failure and maps to a bare 401.
 var ErrInvalidToken = errors.New("invalid token")
 
-// NewToken returns a compact HS256 JWT for sub expiring at exp.
-func NewToken(secret string, sub uuid.UUID, exp time.Time) (string, error) {
-	c := jwt.RegisteredClaims{Subject: sub.String(), ExpiresAt: jwt.NewNumericDate(exp)}
+// RoleAdmin lets its holder manage products.
+const RoleAdmin = "admin"
+
+// Identity is the caller a token was issued to.
+type Identity struct {
+	UserID uuid.UUID
+	Admin  bool
+}
+
+type claims struct {
+	jwt.RegisteredClaims
+	Roles []string `json:"roles,omitempty"`
+}
+
+// NewToken signs an HS256 JWT with the claims struct Verify reads, so the two cannot drift apart.
+func NewToken(secret string, sub uuid.UUID, exp time.Time, roles ...string) (string, error) {
+	c := claims{Subject: sub.String(), ExpiresAt: jwt.NewNumericDate(exp), Roles: roles}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte(secret))
 }
 
@@ -39,19 +54,19 @@ func NewVerifier(secret string) *Verifier {
 	})
 }
 
-// Verify validates a compact HS256 JWT and returns its subject.
-func (v *Verifier) Verify(token string) (uuid.UUID, error) {
-	var c jwt.RegisteredClaims
+// Verify validates a compact HS256 JWT and returns the caller.
+func (v *Verifier) Verify(token string) (Identity, error) {
+	var c claims
 	if _, err := v.parser.ParseWithClaims(token, &c, func(*jwt.Token) (any, error) {
 		return v.secret, nil
 	}); err != nil {
-		return uuid.Nil(), fmt.Errorf("%w: %w", ErrInvalidToken, err)
+		return Identity{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
 	sub, err := uuid.Parse(c.Subject)
 	if err != nil {
-		return uuid.Nil(), fmt.Errorf("%w: sub is not a uuid: %w", ErrInvalidToken, err)
+		return Identity{}, fmt.Errorf("%w: sub is not a uuid: %w", ErrInvalidToken, err)
 	}
-	return sub, nil
+	return Identity{UserID: sub, Admin: slices.Contains(c.Roles, RoleAdmin)}, nil
 }
 
 // BearerToken extracts the token from an RFC 6750 Authorization value, ignoring scheme case.
@@ -66,13 +81,19 @@ func BearerToken(header string) (string, bool) {
 // ctxKey is unexported so only this package can set the identity.
 type ctxKey struct{}
 
-// WithUserID returns a context carrying the authenticated caller id.
-func WithUserID(ctx context.Context, id uuid.UUID) context.Context {
+// WithIdentity returns a context carrying the authenticated caller.
+func WithIdentity(ctx context.Context, id Identity) context.Context {
 	return context.WithValue(ctx, ctxKey{}, id)
+}
+
+// FromContext returns the authenticated caller, ok is false when the context has none.
+func FromContext(ctx context.Context) (Identity, bool) {
+	id, ok := ctx.Value(ctxKey{}).(Identity)
+	return id, ok
 }
 
 // UserID returns the authenticated caller id, ok is false when the context has none.
 func UserID(ctx context.Context) (uuid.UUID, bool) {
-	id, ok := ctx.Value(ctxKey{}).(uuid.UUID)
-	return id, ok
+	id, ok := FromContext(ctx)
+	return id.UserID, ok
 }

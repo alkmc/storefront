@@ -43,7 +43,7 @@ To check that it's up, list the products (there won't be any yet):
 curl localhost:8080/v1/products
 ```
 
-Orders need a token, which you can get with `make token`.
+Get a token with `make token` to place orders, or with `make admin-token` to manage products.
 There are sample requests in [`api/api.rest`](api/api.rest).
 
 ## How events flow

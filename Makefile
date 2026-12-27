@@ -1,4 +1,4 @@
-.PHONY: build test integration fmt fix lint deadcode vuln proto sqlc sqlc-diff up down migrate-up migrate-down migrate-status token lag
+.PHONY: build test integration fmt fix lint deadcode vuln proto sqlc sqlc-diff up down migrate-up migrate-down migrate-status token admin-token lag
 
 build:
 	go build ./...
@@ -52,6 +52,9 @@ migrate-status:
 
 token:
 	@set -a && . ./.env && go run ./cmd/token
+
+admin-token:
+	@set -a && . ./.env && go run ./cmd/token -admin
 
 lag:
 	kaf -b localhost:29092 group describe storefront.inventory

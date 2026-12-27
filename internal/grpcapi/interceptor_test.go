@@ -41,6 +41,7 @@ func TestLoggingRecordsMethodAndCode(t *testing.T) {
 func TestRequireAuth(t *testing.T) {
 	sub := uuid.NewV7()
 	valid := "Bearer " + newToken(t, sub, time.Now().Add(time.Hour))
+	admin := "Bearer " + newToken(t, sub, time.Now().Add(time.Hour), auth.RoleAdmin)
 
 	tests := []struct {
 		name     string
@@ -52,13 +53,16 @@ func TestRequireAuth(t *testing.T) {
 		{
 			name:     "protected without metadata",
 			method:   orderv1.OrderService_CreateOrder_FullMethodName,
+			md:       nil,
 			wantCode: codes.Unauthenticated,
+			wantUser: false,
 		},
 		{
 			name:     "protected with garbage token",
 			method:   orderv1.OrderService_GetOrder_FullMethodName,
 			md:       metadata.Pairs("authorization", "Bearer garbage"),
 			wantCode: codes.Unauthenticated,
+			wantUser: false,
 		},
 		{
 			name:     "protected with valid token",
@@ -68,19 +72,46 @@ func TestRequireAuth(t *testing.T) {
 			wantUser: true,
 		},
 		{
+			name:     "user method with admin token",
+			method:   orderv1.OrderService_CreateOrder_FullMethodName,
+			md:       metadata.Pairs("authorization", admin),
+			wantCode: codes.OK,
+			wantUser: true,
+		},
+		{
 			name:     "public without token",
 			method:   catalogv1.ProductService_GetProduct_FullMethodName,
+			md:       nil,
 			wantCode: codes.OK,
+			wantUser: false,
 		},
 		{
 			name:     "unlisted method denied by default",
 			method:   "/future.v1.FutureService/New",
+			md:       nil,
 			wantCode: codes.Unauthenticated,
+			wantUser: false,
+		},
+		{
+			name:     "unlisted method with user token",
+			method:   "/future.v1.FutureService/New",
+			md:       metadata.Pairs("authorization", valid),
+			wantCode: codes.PermissionDenied,
+			wantUser: false,
+		},
+		{
+			name:     "admin method with admin token",
+			method:   catalogv1.ProductService_DeleteProduct_FullMethodName,
+			md:       metadata.Pairs("authorization", admin),
+			wantCode: codes.OK,
+			wantUser: true,
 		},
 		{
 			name:     "infrastructure without token",
 			method:   "/grpc.health.v1.Health/Check",
+			md:       nil,
 			wantCode: codes.OK,
+			wantUser: false,
 		},
 	}
 
@@ -94,9 +125,11 @@ func TestRequireAuth(t *testing.T) {
 			var (
 				gotUser uuid.UUID
 				gotOK   bool
+				called  bool
 			)
 			_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{FullMethod: tt.method},
 				func(ctx context.Context, _ any) (any, error) {
+					called = true
 					gotUser, gotOK = auth.UserID(ctx)
 					return "ok", nil
 				})
@@ -104,8 +137,15 @@ func TestRequireAuth(t *testing.T) {
 			if status.Code(err) != tt.wantCode {
 				t.Fatalf("got code %v, want %v", status.Code(err), tt.wantCode)
 			}
-			if tt.wantUser && (!gotOK || gotUser != sub) {
-				t.Errorf("got user %v ok %v, want %v", gotUser, gotOK, sub)
+			wantCalled := tt.wantCode == codes.OK
+			if called != wantCalled {
+				t.Errorf("handler called: %t, want %t", called, wantCalled)
+			}
+			if gotOK != tt.wantUser {
+				t.Errorf("caller id in context: %t, want %t", gotOK, tt.wantUser)
+			}
+			if tt.wantUser && gotUser != sub {
+				t.Errorf("got user %v, want %v", gotUser, sub)
 			}
 		})
 	}

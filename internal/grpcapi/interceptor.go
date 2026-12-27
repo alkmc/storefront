@@ -6,9 +6,9 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
-	"uuid"
 
 	catalogv1 "github.com/alkmc/storefront/api/gen/catalog/v1"
+	orderv1 "github.com/alkmc/storefront/api/gen/order/v1"
 	"github.com/alkmc/storefront/internal/auth"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -18,19 +18,23 @@ import (
 
 // publicMethods lists the RPCs deliberately served without a caller identity.
 var publicMethods = map[string]struct{}{
-	catalogv1.ProductService_GetProduct_FullMethodName:    {},
-	catalogv1.ProductService_ListProducts_FullMethodName:  {},
-	catalogv1.ProductService_CreateProduct_FullMethodName: {},
-	catalogv1.ProductService_UpdateProduct_FullMethodName: {},
-	catalogv1.ProductService_DeleteProduct_FullMethodName: {},
+	catalogv1.ProductService_GetProduct_FullMethodName:   {},
+	catalogv1.ProductService_ListProducts_FullMethodName: {},
 }
 
-// verifier checks a bearer token and returns the caller id.
+// userMethods lists the RPCs open to any valid token.
+var userMethods = map[string]struct{}{
+	orderv1.OrderService_CreateOrder_FullMethodName: {},
+	orderv1.OrderService_GetOrder_FullMethodName:    {},
+	orderv1.OrderService_ListOrders_FullMethodName:  {},
+}
+
+// verifier checks a bearer token and returns the caller.
 type verifier interface {
-	Verify(string) (uuid.UUID, error)
+	Verify(string) (auth.Identity, error)
 }
 
-// requireAuth denies by default, only listed methods and grpc.* infrastructure skip the token check.
+// requireAuth denies by default, an unlisted method outside grpc.* infrastructure needs the admin role.
 func requireAuth(v verifier, log *slog.Logger) grpc.UnaryServerInterceptor {
 	return func(
 		ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler,
@@ -43,12 +47,15 @@ func requireAuth(v verifier, log *slog.Logger) grpc.UnaryServerInterceptor {
 		if !ok {
 			return nil, status.Error(codes.Unauthenticated, "invalid or missing token")
 		}
-		sub, err := v.Verify(token)
+		caller, err := v.Verify(token)
 		if err != nil {
 			log.Debug("token rejected", slog.Any("error", err))
 			return nil, status.Error(codes.Unauthenticated, "invalid or missing token")
 		}
-		return handler(auth.WithUserID(ctx, sub), req)
+		if _, ok := userMethods[info.FullMethod]; !ok && !caller.Admin {
+			return nil, status.Error(codes.PermissionDenied, "admin role required")
+		}
+		return handler(auth.WithIdentity(ctx, caller), req)
 	}
 }
 

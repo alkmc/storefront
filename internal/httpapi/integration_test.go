@@ -156,6 +156,7 @@ func TestIntegration_DeleteBlockedByOrders(t *testing.T) {
 
 	del := func(id uuid.UUID) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/products/"+id.String(), nil)
+		req.Header.Set("Authorization", bearer(t, uuid.NewV7(), auth.RoleAdmin))
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		return rec
@@ -197,6 +198,7 @@ func createProduct(t *testing.T, mux http.Handler, stock, price int64) uuid.UUID
 	t.Helper()
 	body := fmt.Sprintf(`{"name":"Widget","stock":%d,"price":{"minorAmount":%d,"currency":"PLN"}}`, stock, price)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/products", strings.NewReader(body))
+	req.Header.Set("Authorization", bearer(t, uuid.NewV7(), auth.RoleAdmin))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusCreated {

@@ -14,6 +14,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/alkmc/storefront/internal/auth"
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -34,16 +35,38 @@ func TestSpec_SecurityMatchesMux(t *testing.T) {
 	proc.failWith(errors.New("no token needed"))
 
 	for pattern, route := range specRoutes(loadSpec(t)) {
-		resp := httptest.NewRecorder()
-		mux.ServeHTTP(resp, httptest.NewRequestWithContext(t.Context(), route.Method, route.Path, nil))
+		roles, secured := bearerRoles(route.Operation)
+		adminOnly := slices.Contains(roles, auth.RoleAdmin)
 
-		security := route.Operation.Security
-		secured := security != nil && len(*security) > 0
+		req := httptest.NewRequestWithContext(t.Context(), route.Method, route.Path, nil)
+		resp := httptest.NewRecorder()
+		mux.ServeHTTP(resp, req)
 		rejected := resp.Code == http.StatusUnauthorized
 		if rejected != secured {
 			t.Errorf("%s: spec asks for a token: %t, handler: %t", pattern, secured, rejected)
 		}
+
+		req.Header.Set("Authorization", bearer(t, uuid.NewV7()))
+		resp = httptest.NewRecorder()
+		mux.ServeHTTP(resp, req)
+		forbidden := resp.Code == http.StatusForbidden
+		if forbidden != adminOnly {
+			t.Errorf("%s: spec asks for the admin role: %t, handler: %t", pattern, adminOnly, forbidden)
+		}
 	}
+}
+
+// bearerRoles reports whether op needs a token and which roles it must carry.
+func bearerRoles(op *openapi3.Operation) (roles []string, ok bool) {
+	if op.Security == nil {
+		return nil, false
+	}
+	for _, requirement := range *op.Security {
+		if roles, ok = requirement["bearer"]; ok {
+			return roles, true
+		}
+	}
+	return nil, false
 }
 
 func TestSpec_CrossOriginMatchesMiddleware(t *testing.T) {

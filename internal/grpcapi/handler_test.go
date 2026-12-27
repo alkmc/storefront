@@ -35,7 +35,7 @@ func TestHandler_CreateProduct(t *testing.T) {
 		},
 	})
 
-	resp, err := client.CreateProduct(t.Context(), catalogv1.CreateProductRequest_builder{
+	resp, err := client.CreateProduct(adminCtx(t), catalogv1.CreateProductRequest_builder{
 		Name: "Test", Price: testMoney(1000), Stock: 5,
 	}.Build())
 	if err != nil {
@@ -103,7 +103,7 @@ func TestHandler_UpdateProduct(t *testing.T) {
 		},
 	})
 
-	resp, err := client.UpdateProduct(t.Context(), catalogv1.UpdateProductRequest_builder{
+	resp, err := client.UpdateProduct(adminCtx(t), catalogv1.UpdateProductRequest_builder{
 		Id: id.String(), Name: "Updated", Price: testMoney(2000),
 	}.Build())
 	if err != nil {
@@ -123,7 +123,7 @@ func TestHandler_DeleteProduct(t *testing.T) {
 		DeleteFn: func(context.Context, domain.ProductID) error { return nil },
 	})
 
-	if _, err := client.DeleteProduct(t.Context(), catalogv1.DeleteProductRequest_builder{
+	if _, err := client.DeleteProduct(adminCtx(t), catalogv1.DeleteProductRequest_builder{
 		Id: id.String(),
 	}.Build()); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -277,7 +277,7 @@ func TestHandler_ErrorMapping(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			client := newProductClient(t, tt.proc)
 			// the token is inert on public methods and lets the protected ones reach the handler
-			if got := status.Code(tt.call(authCtx(t, uuid.NewV7()), client)); got != tt.want {
+			if got := status.Code(tt.call(adminCtx(t), client)); got != tt.want {
 				t.Errorf("got code %v, want %v", got, tt.want)
 			}
 		})
@@ -544,9 +544,9 @@ func newTestConn(t *testing.T, p processor) (*grpc.ClientConn, *grpc.Server) {
 	return conn, srv
 }
 
-func newToken(t *testing.T, sub uuid.UUID, exp time.Time) string {
+func newToken(t *testing.T, sub uuid.UUID, exp time.Time, roles ...string) string {
 	t.Helper()
-	token, err := auth.NewToken(testJWTSecret, sub, exp)
+	token, err := auth.NewToken(testJWTSecret, sub, exp, roles...)
 	if err != nil {
 		t.Fatalf("new token: %v", err)
 	}
@@ -554,8 +554,14 @@ func newToken(t *testing.T, sub uuid.UUID, exp time.Time) string {
 }
 
 // authCtx carries a valid bearer token in the outgoing metadata.
-func authCtx(t *testing.T, sub uuid.UUID) context.Context {
+func authCtx(t *testing.T, sub uuid.UUID, roles ...string) context.Context {
 	t.Helper()
-	token := newToken(t, sub, time.Now().Add(time.Hour))
+	token := newToken(t, sub, time.Now().Add(time.Hour), roles...)
 	return metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+token)
+}
+
+// adminCtx carries a token that may call every RPC.
+func adminCtx(t *testing.T) context.Context {
+	t.Helper()
+	return authCtx(t, uuid.NewV7(), auth.RoleAdmin)
 }

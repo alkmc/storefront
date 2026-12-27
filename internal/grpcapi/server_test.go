@@ -9,8 +9,11 @@ import (
 	"uuid"
 
 	catalogv1 "github.com/alkmc/storefront/api/gen/catalog/v1"
+	orderv1 "github.com/alkmc/storefront/api/gen/order/v1"
 	"github.com/alkmc/storefront/internal/auth"
 	"github.com/alkmc/storefront/internal/domain"
+	"github.com/google/go-cmp/cmp"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -128,29 +131,45 @@ func TestServer_BoundsRequestTime(t *testing.T) {
 	}
 }
 
-// TestServer_AuthDeniesByDefault proves every registered unary RPC outside the public list needs a token,
-// so a future method cannot ship open by omission.
-func TestServer_AuthDeniesByDefault(t *testing.T) {
-	conn, srv := newTestConn(t, stubProcessor{})
+// TestServer_MethodAccess pins who may call every registered RPC, so a new one cannot ship undecided.
+func TestServer_MethodAccess(t *testing.T) {
+	want := map[string]string{
+		catalogv1.ProductService_GetProduct_FullMethodName:    "anyone",
+		catalogv1.ProductService_ListProducts_FullMethodName:  "anyone",
+		catalogv1.ProductService_CreateProduct_FullMethodName: "admin",
+		catalogv1.ProductService_UpdateProduct_FullMethodName: "admin",
+		catalogv1.ProductService_DeleteProduct_FullMethodName: "admin",
+		orderv1.OrderService_CreateOrder_FullMethodName:       "user",
+		orderv1.OrderService_GetOrder_FullMethodName:          "user",
+		orderv1.OrderService_ListOrders_FullMethodName:        "user",
+	}
 
-	var visited int
-	for name, info := range srv.GetServiceInfo() {
-		if strings.HasPrefix(name, "grpc.") {
+	conn, srv := newTestConn(t, stubProcessor{})
+	got := make(map[string]string)
+	for service, info := range srv.GetServiceInfo() {
+		if strings.HasPrefix(service, "grpc.") {
 			continue
 		}
 		for _, m := range info.Methods {
-			full := "/" + name + "/" + m.Name
-			if _, ok := publicMethods[full]; ok {
-				continue
-			}
-			visited++
-			err := conn.Invoke(t.Context(), full, &emptypb.Empty{}, &emptypb.Empty{})
-			if status.Code(err) != codes.Unauthenticated {
-				t.Errorf("%s: got %v, want Unauthenticated without a token", full, status.Code(err))
-			}
+			method := "/" + service + "/" + m.Name
+			got[method] = whoMayCall(t, conn, method)
 		}
 	}
-	if visited == 0 {
-		t.Fatal("no protected methods visited, the canary is vacuous")
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("method access (-want +got):\n%s", diff)
 	}
+}
+
+// whoMayCall looks only at auth errors, since the empty request fails in the handlers anyway.
+func whoMayCall(t *testing.T, conn *grpc.ClientConn, method string) string {
+	t.Helper()
+	err := conn.Invoke(t.Context(), method, &emptypb.Empty{}, &emptypb.Empty{})
+	if status.Code(err) != codes.Unauthenticated {
+		return "anyone"
+	}
+	err = conn.Invoke(authCtx(t, uuid.NewV7()), method, &emptypb.Empty{}, &emptypb.Empty{})
+	if status.Code(err) != codes.PermissionDenied {
+		return "user"
+	}
+	return "admin"
 }

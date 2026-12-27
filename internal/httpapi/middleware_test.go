@@ -163,6 +163,7 @@ func TestAuth(t *testing.T) {
 		},
 	}
 
+	requireAuth := Auth(auth.NewVerifier(testJWTSecret))
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var (
@@ -178,7 +179,7 @@ func TestAuth(t *testing.T) {
 				req.Header.Set("Authorization", tt.header)
 			}
 			rec := httptest.NewRecorder()
-			Auth(auth.NewVerifier(testJWTSecret))(next).ServeHTTP(rec, req)
+			requireAuth(next)(rec, req)
 
 			if rec.Code != tt.wantStatus {
 				t.Errorf("got status %d, want %d", rec.Code, tt.wantStatus)
@@ -197,6 +198,54 @@ func TestAuth(t *testing.T) {
 			}
 			if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
 				t.Errorf("got WWW-Authenticate %q, want %q", got, "Bearer")
+			}
+		})
+	}
+}
+
+func TestRequireAdmin(t *testing.T) {
+	sub := uuid.NewV7()
+	tests := []struct {
+		name          string
+		token         string
+		wantStatus    int
+		wantChallenge string
+	}{
+		{
+			name:          "user token",
+			token:         bearer(t, sub),
+			wantStatus:    http.StatusForbidden,
+			wantChallenge: `Bearer error="insufficient_scope"`,
+		},
+		{
+			name:          "admin token",
+			token:         bearer(t, sub, auth.RoleAdmin),
+			wantStatus:    http.StatusOK,
+			wantChallenge: "",
+		},
+	}
+
+	requireAuth := Auth(auth.NewVerifier(testJWTSecret))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var called bool
+			next := func(http.ResponseWriter, *http.Request) { called = true }
+			handler := requireAuth(requireAdmin(next))
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/products", nil)
+			req.Header.Set("Authorization", tt.token)
+			rec := httptest.NewRecorder()
+			handler(rec, req)
+
+			if rec.Code != tt.wantStatus {
+				t.Errorf("got status %d, want %d", rec.Code, tt.wantStatus)
+			}
+			if got := rec.Header().Get("WWW-Authenticate"); got != tt.wantChallenge {
+				t.Errorf("got WWW-Authenticate %q, want %q", got, tt.wantChallenge)
+			}
+			wantCalled := tt.wantStatus == http.StatusOK
+			if called != wantCalled {
+				t.Errorf("handler called: %t, want %t", called, wantCalled)
 			}
 		})
 	}

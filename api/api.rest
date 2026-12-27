@@ -5,13 +5,16 @@
 @baseUrl = {{scheme}}://{{host}}
 @apiBase = {{baseUrl}}/v1
 @json = application/json
-# protected requests need a bearer token, generate one with: make token
+# places and reads orders
 @token = paste-output-of-make-token-here
+# manages products
+@adminToken = paste-output-of-make-admin-token-here
 
 ### CREATE PRODUCT
 # @name newproduct
 POST {{apiBase}}/products
 Content-Type: {{json}}
+Authorization: Bearer {{adminToken}}
 
 {
     "name": "product",
@@ -37,6 +40,7 @@ GET {{apiBase}}/products?limit=10&cursor=
 ### UPDATE PRODUCT
 PUT {{apiBase}}/products/{{prodID}}
 Content-Type: {{json}}
+Authorization: Bearer {{adminToken}}
 
 {
     "name": "t-shirt2",
@@ -116,13 +120,19 @@ Content-Type: {{json}}
     "quantity": 2
 }
 
+### DELETE PRODUCT WITHOUT ADMIN ROLE (403)
+DELETE {{apiBase}}/products/{{prodID}}
+Authorization: Bearer {{token}}
+
 ### DELETE PRODUCT
 # answers 409 Conflict when the product has orders
 DELETE {{apiBase}}/products/{{prodID}}
+Authorization: Bearer {{adminToken}}
 
 ### UPDATE PRODUCT WITH INCORRECT BODY
 PUT {{apiBase}}/products/{{prodID}}
 Content-Type: {{json}}
+Authorization: Bearer {{adminToken}}
 
 {   
     "price": "book",
@@ -133,6 +143,7 @@ Content-Type: {{json}}
 ### CREATE PRODUCT WITH INCORRECT BODY
 POST {{apiBase}}/products
 Content-Type: {{json}}
+Authorization: Bearer {{adminToken}}
 
 {   
     "email": 234,
@@ -145,6 +156,7 @@ Content-Type: {{json}}
 ### CREATE PRODUCT WITH EXTRA FIELD BODY
 POST {{apiBase}}/products
 Content-Type: {{json}}
+Authorization: Bearer {{adminToken}}
 
 {   
     "email": 234,

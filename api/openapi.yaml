@@ -10,7 +10,7 @@ servers:
   - url: /
 tags:
   - name: products
-    description: The catalog, open to everyone.
+    description: The catalog. Anyone can read it, but changing it takes the admin role.
   - name: orders
     description: Orders are private to the caller who placed them.
 
@@ -41,7 +41,8 @@ paths:
       operationId: createProduct
       summary: Create a product
       tags: [products]
-      security: []
+      security:
+        - bearer: [admin]
       requestBody:
         required: true
         content:
@@ -57,8 +58,10 @@ paths:
                 $ref: "#/components/schemas/Product"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/CrossOrigin"
+          $ref: "#/components/responses/Forbidden"
         "408":
           $ref: "#/components/responses/BodyTimeout"
         "413":
@@ -98,7 +101,8 @@ paths:
       summary: Change a product's name and price
       description: Stock only changes when the product is ordered.
       tags: [products]
-      security: []
+      security:
+        - bearer: [admin]
       requestBody:
         required: true
         content:
@@ -114,8 +118,10 @@ paths:
                 $ref: "#/components/schemas/Product"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/CrossOrigin"
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "408":
@@ -132,7 +138,8 @@ paths:
       operationId: deleteProduct
       summary: Delete a product
       tags: [products]
-      security: []
+      security:
+        - bearer: [admin]
       responses:
         "200":
           description: The product was deleted
@@ -142,8 +149,10 @@ paths:
                 $ref: "#/components/schemas/Message"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/CrossOrigin"
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -287,7 +296,9 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: An HS256 token with an `exp` claim and the caller's UUID in `sub`. `make token` prints one.
+      description: >-
+        HS256 token with the caller's UUID in `sub` and an `exp`, from `make token`.
+        Changing products needs `admin` in `roles`, from `make admin-token`.
 
   parameters:
     ID:
@@ -324,6 +335,17 @@ components:
       headers:
         WWW-Authenticate:
           required: true
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+    Forbidden:
+      description: The token lacks the admin role, or a browser sent the request from a disallowed origin
+      headers:
+        WWW-Authenticate:
+          description: Sent only when the admin role is missing
           schema:
             type: string
       content:

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"time"
-	"uuid"
 
 	"github.com/alkmc/storefront/internal/auth"
 	"github.com/jub0bs/cors"
@@ -28,9 +27,9 @@ type (
 		RequestTimeout     time.Duration
 	}
 	Middleware = func(http.Handler) http.Handler
-	// verifier checks a bearer token and returns the caller id.
+	// verifier checks a bearer token and returns the caller.
 	verifier interface {
-		Verify(string) (uuid.UUID, error)
+		Verify(string) (auth.Identity, error)
 	}
 
 	statusRecorder struct {
@@ -219,7 +218,7 @@ func requestTimeout(d time.Duration) Middleware {
 	}
 }
 
-// Auth rejects requests without a valid bearer token and puts the caller id in the context.
+// Auth rejects requests without a valid bearer token and puts the caller in the context.
 func Auth(v verifier) func(http.HandlerFunc) http.HandlerFunc {
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -228,14 +227,25 @@ func Auth(v verifier) func(http.HandlerFunc) http.HandlerFunc {
 				unauthorized(w)
 				return
 			}
-			sub, err := v.Verify(token)
+			caller, err := v.Verify(token)
 			if err != nil {
 				slog.Default().Debug("token rejected", slog.Any("error", err))
 				unauthorized(w)
 				return
 			}
-			next(w, r.WithContext(auth.WithUserID(r.Context(), sub)))
+			next(w, r.WithContext(auth.WithIdentity(r.Context(), caller)))
 		}
+	}
+}
+
+// requireAdmin must run inside Auth, which puts the caller in the context.
+func requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if caller, _ := auth.FromContext(r.Context()); !caller.Admin {
+			forbidden(w)
+			return
+		}
+		next(w, r)
 	}
 }
 
@@ -243,4 +253,10 @@ func Auth(v verifier) func(http.HandlerFunc) http.HandlerFunc {
 func unauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	respondError(w, http.StatusUnauthorized, "invalid or missing token")
+}
+
+// forbidden uses the RFC 6750 error code for a valid token with too few rights.
+func forbidden(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+	respondError(w, http.StatusForbidden, "admin role required")
 }

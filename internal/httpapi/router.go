@@ -9,11 +9,11 @@ import (
 // NewMux registers routes, private ones wrapped in requireAuth.
 func NewMux(h *Handler, requireAuth func(http.HandlerFunc) http.HandlerFunc) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/products", h.Add)
-	mux.HandleFunc("PUT /v1/products/{id}", h.Update)
+	mux.HandleFunc("POST /v1/products", requireAuth(requireAdmin(h.Add)))
+	mux.HandleFunc("PUT /v1/products/{id}", requireAuth(requireAdmin(h.Update)))
 	mux.HandleFunc("GET /v1/products", h.Get)
 	mux.HandleFunc("GET /v1/products/{id}", h.GetByID)
-	mux.HandleFunc("DELETE /v1/products/{id}", h.Delete)
+	mux.HandleFunc("DELETE /v1/products/{id}", requireAuth(requireAdmin(h.Delete)))
 	mux.HandleFunc("POST /v1/orders", requireAuth(h.CreateOrder))
 	mux.HandleFunc("GET /v1/orders", requireAuth(h.ListOrders))
 	mux.HandleFunc("GET /v1/orders/{id}", requireAuth(h.GetOrder))

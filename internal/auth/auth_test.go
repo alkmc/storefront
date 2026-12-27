@@ -25,7 +25,7 @@ func sign(t *testing.T, method jwt.SigningMethod, key any, claims jwt.MapClaims)
 
 func TestNewToken(t *testing.T) {
 	sub := uuid.NewV7()
-	token, err := NewToken(testSecret, sub, time.Now().Add(time.Hour))
+	token, err := NewToken(testSecret, sub, time.Now().Add(time.Hour), RoleAdmin)
 	if err != nil {
 		t.Fatalf("new token: %v", err)
 	}
@@ -34,8 +34,9 @@ func TestNewToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	if got != sub {
-		t.Errorf("got %v, want %v", got, sub)
+	want := Identity{UserID: sub, Admin: true}
+	if got != want {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 
@@ -52,66 +53,130 @@ func TestVerifier_Verify(t *testing.T) {
 	tests := []struct {
 		name    string
 		token   string
+		want    Identity
 		wantErr bool
 	}{
 		{
 			name: "valid",
-			token: sign(t, jwt.SigningMethodHS256, hmacKey,
-				jwt.MapClaims{"sub": sub.String(), "exp": future}),
+			token: sign(t, jwt.SigningMethodHS256, hmacKey, jwt.MapClaims{
+				"sub": sub.String(),
+				"exp": future,
+			}),
+			want:    Identity{UserID: sub, Admin: false},
+			wantErr: false,
 		},
 		{
 			name: "unknown claims ignored",
-			token: sign(t, jwt.SigningMethodHS256, hmacKey,
-				jwt.MapClaims{"sub": sub.String(), "exp": future, "iss": "other"}),
+			token: sign(t, jwt.SigningMethodHS256, hmacKey, jwt.MapClaims{
+				"sub": sub.String(),
+				"exp": future,
+				"iss": "other",
+			}),
+			want:    Identity{UserID: sub, Admin: false},
+			wantErr: false,
+		},
+		{
+			name: "admin among other roles",
+			token: sign(t, jwt.SigningMethodHS256, hmacKey, jwt.MapClaims{
+				"sub":   sub.String(),
+				"exp":   future,
+				"roles": []string{"support", "admin", "billing"},
+			}),
+			want:    Identity{UserID: sub, Admin: true},
+			wantErr: false,
+		},
+		{
+			name: "unknown role",
+			token: sign(t, jwt.SigningMethodHS256, hmacKey, jwt.MapClaims{
+				"sub":   sub.String(),
+				"exp":   future,
+				"roles": []string{"support"},
+			}),
+			want:    Identity{UserID: sub, Admin: false},
+			wantErr: false,
+		},
+		{
+			name: "roles not a list",
+			token: sign(t, jwt.SigningMethodHS256, hmacKey, jwt.MapClaims{
+				"sub":   sub.String(),
+				"exp":   future,
+				"roles": "admin",
+			}),
+			want:    Identity{},
+			wantErr: true,
 		},
 		{
 			name: "expired",
-			token: sign(t, jwt.SigningMethodHS256, hmacKey,
-				jwt.MapClaims{"sub": sub.String(), "exp": past}),
+			token: sign(t, jwt.SigningMethodHS256, hmacKey, jwt.MapClaims{
+				"sub": sub.String(),
+				"exp": past,
+			}),
+			want:    Identity{},
 			wantErr: true,
 		},
 		{
 			name: "wrong secret",
-			token: sign(t, jwt.SigningMethodHS256, []byte("other-secret"),
-				jwt.MapClaims{"sub": sub.String(), "exp": future}),
+			token: sign(t, jwt.SigningMethodHS256, []byte("other-secret"), jwt.MapClaims{
+				"sub":   sub.String(),
+				"exp":   future,
+				"roles": []string{RoleAdmin},
+			}),
+			want:    Identity{},
 			wantErr: true,
 		},
 		{
 			name: "alg none rejected",
-			token: sign(t, jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType,
-				jwt.MapClaims{"sub": sub.String(), "exp": future}),
+			token: sign(t, jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, jwt.MapClaims{
+				"sub": sub.String(),
+				"exp": future,
+			}),
+			want:    Identity{},
 			wantErr: true,
 		},
 		{
 			name: "alg RS256 rejected despite a valid signature",
-			token: sign(t, jwt.SigningMethodRS256, rsaKey,
-				jwt.MapClaims{"sub": sub.String(), "exp": future}),
+			token: sign(t, jwt.SigningMethodRS256, rsaKey, jwt.MapClaims{
+				"sub": sub.String(),
+				"exp": future,
+			}),
+			want:    Identity{},
 			wantErr: true,
 		},
 		{
 			name:    "garbage base64",
 			token:   "!!!.!!!.!!!",
+			want:    Identity{},
 			wantErr: true,
 		},
 		{
 			name:    "wrong segment count",
 			token:   "onlyone.two",
+			want:    Identity{},
 			wantErr: true,
 		},
 		{
-			name:    "missing sub",
-			token:   sign(t, jwt.SigningMethodHS256, hmacKey, jwt.MapClaims{"exp": future}),
+			name: "missing sub",
+			token: sign(t, jwt.SigningMethodHS256, hmacKey, jwt.MapClaims{
+				"exp": future,
+			}),
+			want:    Identity{},
 			wantErr: true,
 		},
 		{
 			name: "sub not a uuid",
-			token: sign(t, jwt.SigningMethodHS256, hmacKey,
-				jwt.MapClaims{"sub": "admin", "exp": future}),
+			token: sign(t, jwt.SigningMethodHS256, hmacKey, jwt.MapClaims{
+				"sub": "admin",
+				"exp": future,
+			}),
+			want:    Identity{},
 			wantErr: true,
 		},
 		{
-			name:    "missing exp",
-			token:   sign(t, jwt.SigningMethodHS256, hmacKey, jwt.MapClaims{"sub": sub.String()}),
+			name: "missing exp",
+			token: sign(t, jwt.SigningMethodHS256, hmacKey, jwt.MapClaims{
+				"sub": sub.String(),
+			}),
+			want:    Identity{},
 			wantErr: true,
 		},
 	}
@@ -119,17 +184,11 @@ func TestVerifier_Verify(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := NewVerifier(testSecret).Verify(tt.token)
-			if tt.wantErr {
-				if !errors.Is(err, ErrInvalidToken) {
-					t.Fatalf("got %v, want ErrInvalidToken", err)
-				}
-				return
+			if errors.Is(err, ErrInvalidToken) != tt.wantErr {
+				t.Fatalf("got error %v, want ErrInvalidToken: %t", err, tt.wantErr)
 			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if got != sub {
-				t.Errorf("sub: got %v, want %v", got, sub)
+			if got != tt.want {
+				t.Errorf("got %+v, want %+v", got, tt.want)
 			}
 		})
 	}

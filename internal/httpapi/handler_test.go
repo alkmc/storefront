@@ -311,8 +311,7 @@ func TestAddProduct(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/products", bytes.NewReader(b))
-			req.Header.Set("Content-Type", MediaTypeJSON)
+			req := newAuthorizedRequest(t, http.MethodPost, "/v1/products", bytes.NewReader(b))
 			resp := httptest.NewRecorder()
 			mux.ServeHTTP(resp, req)
 
@@ -611,7 +610,7 @@ func TestDeleteProduct(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.setupMock()
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/products/"+tt.id, nil)
+			req := newAuthorizedRequest(t, http.MethodDelete, "/v1/products/"+tt.id, nil)
 			resp := httptest.NewRecorder()
 			mux.ServeHTTP(resp, req)
 
@@ -702,10 +701,7 @@ func TestUpdateProduct(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
-			req := httptest.NewRequestWithContext(
-				t.Context(), http.MethodPut, "/v1/products/"+tt.id, bytes.NewReader(b),
-			)
-			req.Header.Set("Content-Type", MediaTypeJSON)
+			req := newAuthorizedRequest(t, http.MethodPut, "/v1/products/"+tt.id, bytes.NewReader(b))
 			resp := httptest.NewRecorder()
 			mux.ServeHTTP(resp, req)
 
@@ -1168,28 +1164,28 @@ func validAPIRequests() []operation {
 	}
 }
 
-// newAuthorizedRequest returns a request with every header any endpoint asks for.
+// newAuthorizedRequest returns an admin request with every header any endpoint asks for.
 func newAuthorizedRequest(t *testing.T, method, url string, body io.Reader) *http.Request {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), method, url, body)
 	req.Header.Set("Content-Type", MediaTypeJSON)
-	req.Header.Set("Authorization", bearer(t, uuid.NewV7()))
+	req.Header.Set("Authorization", bearer(t, uuid.NewV7(), auth.RoleAdmin))
 	req.Header.Set(headerIdempotencyKey, uuid.NewV7().String())
 	return req
 }
 
-func newToken(t *testing.T, sub uuid.UUID, exp time.Time) string {
+func newToken(t *testing.T, sub uuid.UUID, exp time.Time, roles ...string) string {
 	t.Helper()
-	token, err := auth.NewToken(testJWTSecret, sub, exp)
+	token, err := auth.NewToken(testJWTSecret, sub, exp, roles...)
 	if err != nil {
 		t.Fatalf("new token: %v", err)
 	}
 	return token
 }
 
-func bearer(t *testing.T, sub uuid.UUID) string {
+func bearer(t *testing.T, sub uuid.UUID, roles ...string) string {
 	t.Helper()
-	return "Bearer " + newToken(t, sub, time.Now().Add(time.Hour))
+	return "Bearer " + newToken(t, sub, time.Now().Add(time.Hour), roles...)
 }
 
 func testMoney() domain.Money {
