@@ -84,7 +84,8 @@ services:
   migrate:
     build:
       context: .
-      dockerfile: Dockerfile.migrate
+      args:
+        BINARY: migrate
     env_file: .env
     profiles: ["tools"]
     depends_on:
@@ -92,7 +93,10 @@ services:
         condition: service_healthy
 
   storefront:
-    build: .
+    build:
+      context: .
+      args:
+        BINARY: storefront
     env_file: .env
     ports:
       - "${HTTP_PORT}:${HTTP_PORT}"
@@ -107,7 +111,8 @@ services:
   event-consumer:
     build:
       context: .
-      dockerfile: Dockerfile.consumer
+      args:
+        BINARY: event-consumer
     env_file: .env
     depends_on:
       postgres:

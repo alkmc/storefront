@@ -7,7 +7,7 @@ require (
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/go-cmp v0.7.0
-	github.com/jackc/pgx/v5 v5.14.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/jub0bs/cors v1.4.0
 	github.com/klauspost/compress v1.21.0
 	github.com/pressly/goose/v3 v3.30.2

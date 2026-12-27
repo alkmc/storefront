@@ -7,7 +7,8 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-w -s" -o storefront ./cmd/storefront
+ARG BINARY
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-w -s" -o storefront ./cmd/${BINARY:?}
 
 FROM gcr.io/distroless/static-debian13:nonroot
 
@@ -15,4 +16,4 @@ COPY --from=builder /app/storefront /storefront
 
 USER 65532:65532
 
-CMD ["/storefront"]
+ENTRYPOINT ["/storefront"]
