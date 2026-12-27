@@ -13,9 +13,7 @@ LICENSE
 *.md
 **/*_test.go
 **/.DS_Store
-.env
-.env.*
-!.env.example
+env
 compose.yaml
 Dockerfile*
 .dockerignore

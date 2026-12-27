@@ -31,7 +31,7 @@ Go, PostgreSQL, Valkey, Kafka, gRPC
 You'll need Docker and Go.
 
 ```bash
-cp .env.example .env   # set AUTH_JWT_SECRET to at least 32 characters
+cp env/.env.example env/.env   # set AUTH_JWT_SECRET to at least 32 characters
 make migrate-up
 make up
 ```

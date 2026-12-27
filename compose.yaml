@@ -22,26 +22,29 @@ services:
   postgres:
     image: postgres:19
     environment:
-      POSTGRES_USER: ${PG_USER}
-      POSTGRES_PASSWORD: ${PG_PASSWORD}
-      POSTGRES_DB: ${PG_DB}
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?}
+      POSTGRES_DB: ${PG_DB:?}
+      PG_MIGRATOR_PASSWORD: ${PG_MIGRATOR_PASSWORD:?}
+      PG_STOREFRONT_PASSWORD: ${PG_STOREFRONT_PASSWORD:?}
+      PG_EVENT_CONSUMER_PASSWORD: ${PG_EVENT_CONSUMER_PASSWORD:?}
     volumes:
       - pgdata:/var/lib/postgresql
+      - ./postgres/roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro
     ports:
-      - "${PG_PORT}:5432"
+      - "${PG_PORT:?}:5432"
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "${PG_USER}", "-d", "${PG_DB}"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "${PG_DB:?}"]
       interval: 5s
       timeout: 3s
       retries: 10
 
   valkey:
     image: valkey/valkey:9.2
-    command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD}", "--save", ""]
+    command: ["valkey-server", "--requirepass", "${VALKEY_PASSWORD:?}", "--save", ""]
     environment:
-      VALKEYCLI_AUTH: ${VALKEY_PASSWORD}
+      VALKEYCLI_AUTH: ${VALKEY_PASSWORD:?}
     ports:
-      - "${VALKEY_PORT}:6379"
+      - "${VALKEY_PORT:?}:6379"
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
@@ -86,7 +89,7 @@ services:
       context: .
       args:
         BINARY: migrate
-    env_file: .env
+    env_file: env/migrate.env
     profiles: ["tools"]
     depends_on:
       postgres:
@@ -97,7 +100,7 @@ services:
       context: .
       args:
         BINARY: storefront
-    env_file: .env
+    env_file: env/storefront.env
     ports:
       - "${HTTP_PORT}:${HTTP_PORT}"
       - "${GRPC_PORT}:${GRPC_PORT}"
@@ -113,7 +116,7 @@ services:
       context: .
       args:
         BINARY: event-consumer
-    env_file: .env
+    env_file: env/event-consumer.env
     depends_on:
       postgres:
         condition: service_healthy

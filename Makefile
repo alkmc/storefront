@@ -1,5 +1,7 @@
 .PHONY: build test integration fmt fix lint deadcode vuln proto sqlc sqlc-diff up down migrate-up migrate-down migrate-status token admin-token lag
 
+export COMPOSE_ENV_FILES := env/.env
+
 build:
 	go build ./...
 
@@ -51,10 +53,10 @@ migrate-status:
 	docker compose run --build --rm migrate status
 
 token:
-	@set -a && . ./.env && go run ./cmd/token -sub "$(SUB)"
+	@set -a && . ./env/.env && go run ./cmd/token -sub "$(SUB)"
 
 admin-token:
-	@set -a && . ./.env && go run ./cmd/token -admin
+	@set -a && . ./env/.env && go run ./cmd/token -admin
 
 lag:
 	kaf -b localhost:29092 group describe storefront.inventory

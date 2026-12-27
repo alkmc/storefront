@@ -53,7 +53,7 @@ type env struct {
 
 func TestProjector_Apply(t *testing.T) {
 	t.Parallel()
-	pool := pgtest.MigratedPool(t)
+	pool := pgtest.MigratedPool(t, pgtest.EventConsumer)
 	p := NewProjector(pool)
 	id := domain.ProductID(uuid.NewV7())
 	purchase := func(version, stock, qty int64) event.Event {
@@ -176,7 +176,7 @@ func TestConsumer_Redelivery(t *testing.T) {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{broker: kafkatest.Run(t), pool: pgtest.MigratedPool(t)}
+	e := &env{broker: kafkatest.Run(t), pool: pgtest.MigratedPool(t, pgtest.EventConsumer)}
 	e.pub = bus.NewPublisher([]string{e.broker.Addr})
 	t.Cleanup(e.pub.Close)
 	return e

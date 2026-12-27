@@ -10,6 +10,7 @@ import (
 
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/event"
+	"github.com/alkmc/storefront/internal/pg/pgtest"
 )
 
 func TestPostgres_WritesEmitEventsInTx(t *testing.T) {
@@ -33,7 +34,8 @@ func TestPostgres_WritesEmitEventsInTx(t *testing.T) {
 		t.Fatalf("purchase: %v", err)
 	}
 	// the FK from orders blocks the delete, clear the order first to keep the full lifecycle
-	if _, err := storage.pool.Exec(ctx, `DELETE FROM orders WHERE product_id = $1`, id); err != nil {
+	migrator := pgtest.As(t, storage.pool, pgtest.Migrator)
+	if _, err := migrator.Exec(ctx, `DELETE FROM orders WHERE product_id = $1`, id); err != nil {
 		t.Fatalf("clear orders: %v", err)
 	}
 	if err := storage.Delete(ctx, domain.ProductID(id)); err != nil {

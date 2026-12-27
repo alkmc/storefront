@@ -24,7 +24,7 @@ type outboxRowState struct {
 }
 
 func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
-	storage := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
+	storage := newTestStore(t, Config{BatchSize: 10, MaxAttempts: 3})
 	ctx := t.Context()
 
 	seedOutboxRows(t, storage, event.TypeCreated, event.TypeCreated, event.TypeCreated)
@@ -60,7 +60,7 @@ func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
 }
 
 func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
-	storage := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
+	storage := newTestStore(t, Config{BatchSize: 10, MaxAttempts: 3})
 	ctx := t.Context()
 
 	seedOutboxRows(t, storage, event.TypeCreated, event.TypeCreated)
@@ -101,7 +101,7 @@ func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
 
 // TestOutbox_DrainFinalizesAfterCancel stops the relay after the first publish, like a shutdown.
 func TestOutbox_DrainFinalizesAfterCancel(t *testing.T) {
-	storage := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
+	storage := newTestStore(t, Config{BatchSize: 10, MaxAttempts: 3})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
@@ -130,7 +130,7 @@ func TestOutbox_DrainFinalizesAfterCancel(t *testing.T) {
 
 func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 	const maxAttempts = 2
-	storage := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: maxAttempts}, noLog)
+	storage := newTestStore(t, Config{BatchSize: 10, MaxAttempts: maxAttempts})
 	ctx := t.Context()
 
 	seedOutboxRows(t, storage, event.TypeCreated, event.TypeUpdated)
@@ -179,7 +179,8 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 		attempts  int32
 		lastError string
 	)
-	row := storage.pool.QueryRow(ctx, `SELECT event_type, attempts, last_error FROM outbox_dead`)
+	migrator := pgtest.As(t, storage.pool, pgtest.Migrator)
+	row := migrator.QueryRow(ctx, `SELECT event_type, attempts, last_error FROM outbox_dead`)
 	if err := row.Scan(&eventType, &attempts, &lastError); err != nil {
 		t.Fatalf("scan outbox_dead: %v", err)
 	}
@@ -193,7 +194,7 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 
 // TestOutbox_DrainSkipsLockedRows drains beside an open claim, with a deadline so a lock wait fails.
 func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
-	storage := newStore(pgtest.MigratedPool(t), Config{BatchSize: 1, MaxAttempts: 3}, noLog)
+	storage := newTestStore(t, Config{BatchSize: 1, MaxAttempts: 3})
 	seedOutboxRows(t, storage, event.TypeCreated, event.TypeCreated)
 	held := holdClaim(t, storage)
 
@@ -213,6 +214,12 @@ func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
 	if !full {
 		t.Error("a full batch was reported as partial")
 	}
+}
+
+// newTestStore logs in as storefront, the account the relay runs under.
+func newTestStore(t *testing.T, cfg Config) *pgStore {
+	t.Helper()
+	return newStore(pgtest.MigratedPool(t, pgtest.Storefront), cfg, noLog)
 }
 
 // outboxState returns all outbox rows in id order.

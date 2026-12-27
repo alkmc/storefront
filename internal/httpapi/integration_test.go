@@ -181,7 +181,7 @@ func TestIntegration_DeleteBlockedByOrders(t *testing.T) {
 func setupIntegrationMux(t *testing.T) http.Handler {
 	t.Helper()
 
-	pool := pgtest.MigratedPool(t)
+	pool := pgtest.MigratedPool(t, pgtest.Storefront)
 	l := slog.New(slog.DiscardHandler)
 	svc := service.NewService(store.NewPostgres(pool, time.Hour), nopCache{}, time.Second, l)
 	h := NewHandler(svc, l)

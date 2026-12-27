@@ -4,14 +4,17 @@
 package pgtest
 
 import (
+	"net/url"
+	"strings"
 	"testing"
 
+	"github.com/alkmc/storefront/postgres"
 	"github.com/alkmc/storefront/postgres/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/modules/postgres"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
 const (
@@ -19,8 +22,14 @@ const (
 	postgresImage = "postgres:19"
 
 	dbName     = "testdb"
-	dbUser     = "testuser"
 	dbPassword = "testpassword"
+)
+
+// Roles created by postgres/roles.sql.
+const (
+	Migrator      = "migrator"
+	Storefront    = "storefront"
+	EventConsumer = "event_consumer"
 )
 
 // Pool starts a Postgres container and returns a ready pool on an empty database.
@@ -29,26 +38,41 @@ func Pool(t *testing.T) *pgxpool.Pool {
 	return open(t, run(t))
 }
 
-// MigratedPool starts a Postgres container with the migrations applied.
-func MigratedPool(t *testing.T) *pgxpool.Pool {
+// MigratedPool starts a migrated Postgres container and returns a pool logged in as role.
+func MigratedPool(t *testing.T, role string) *pgxpool.Pool {
 	t.Helper()
 	dsn := run(t)
 	migrate(t, dsn)
-	return open(t, dsn)
+	return open(t, loginAs(t, dsn, role))
 }
 
-// run starts the container, terminates it on cleanup and returns its DSN.
+// As returns another pool on the same database, logged in as role.
+func As(t *testing.T, pool *pgxpool.Pool, role string) *pgxpool.Pool {
+	t.Helper()
+	return open(t, loginAs(t, pool.Config().ConnString(), role))
+}
+
+// run starts the container, terminates it on cleanup and returns the DSN of the migrator.
 func run(t *testing.T) string {
 	t.Helper()
 	ctx := t.Context()
 
-	container, err := postgres.Run(
+	container, err := tcpostgres.Run(
 		ctx,
 		postgresImage,
-		postgres.WithDatabase(dbName),
-		postgres.WithUsername(dbUser),
-		postgres.WithPassword(dbPassword),
-		postgres.BasicWaitStrategies(),
+		tcpostgres.WithDatabase(dbName),
+		tcpostgres.WithPassword(dbPassword),
+		testcontainers.WithFiles(testcontainers.ContainerFile{
+			Reader:            strings.NewReader(postgres.Roles),
+			ContainerFilePath: "/docker-entrypoint-initdb.d/roles.sql",
+			FileMode:          0o644,
+		}),
+		testcontainers.WithEnv(map[string]string{
+			"PG_MIGRATOR_PASSWORD":       dbPassword,
+			"PG_STOREFRONT_PASSWORD":     dbPassword,
+			"PG_EVENT_CONSUMER_PASSWORD": dbPassword,
+		}),
+		tcpostgres.BasicWaitStrategies(),
 	)
 	t.Cleanup(func() {
 		if err := testcontainers.TerminateContainer(container); err != nil {
@@ -64,7 +88,18 @@ func run(t *testing.T) string {
 		t.Fatalf("container connection string: %v", err)
 	}
 
-	return dsn
+	return loginAs(t, dsn, Migrator)
+}
+
+// loginAs swaps the user in dsn, all test roles share one password.
+func loginAs(t *testing.T, dsn, role string) string {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatalf("parse dsn: %v", err)
+	}
+	u.User = url.UserPassword(role, dbPassword)
+	return u.String()
 }
 
 // migrate applies the full schema over a short-lived database/sql handle, goose needs one.

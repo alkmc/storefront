@@ -14,6 +14,10 @@ CREATE TABLE inventory.processed_events (
     processed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+GRANT USAGE ON SCHEMA inventory TO event_consumer;
+GRANT SELECT, INSERT, UPDATE ON inventory.products TO event_consumer;
+GRANT SELECT, INSERT ON inventory.processed_events TO event_consumer;
+
 -- +goose Down
 DROP TABLE IF EXISTS inventory.processed_events;
 DROP TABLE IF EXISTS inventory.products;

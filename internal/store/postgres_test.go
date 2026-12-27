@@ -15,7 +15,7 @@ const testIdempotencyTTL = time.Hour
 
 func setupTestContainerDB(t *testing.T) *Postgres {
 	t.Helper()
-	return NewPostgres(pgtest.MigratedPool(t), testIdempotencyTTL)
+	return NewPostgres(pgtest.MigratedPool(t, pgtest.Storefront), testIdempotencyTTL)
 }
 
 func testMoney(amount int64) domain.Money {
