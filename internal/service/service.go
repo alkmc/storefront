@@ -47,11 +47,11 @@ type (
 
 // NewService caps detached cache and store calls at loadTimeout, since they outlive the client request.
 func NewService(
-	st storer, c cacher, loadTimeout time.Duration, l *slog.Logger,
+	storage storer, c cacher, loadTimeout time.Duration, l *slog.Logger,
 ) *Service {
 	return new(Service{
 		logger:      l,
-		store:       st,
+		store:       storage,
 		cache:       c,
 		loads:       callGroup[domain.Product]{timeout: loadTimeout},
 		loadTimeout: loadTimeout,

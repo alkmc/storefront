@@ -16,7 +16,7 @@ import (
 )
 
 func TestPostgres_Save(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	tests := []struct {
@@ -76,7 +76,7 @@ func TestPostgres_Save(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := repo.Save(ctx, tt.product)
+			_, err := storage.Save(ctx, tt.product)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("expected error")
@@ -91,13 +91,13 @@ func TestPostgres_Save(t *testing.T) {
 
 	t.Run("duplicate id", func(t *testing.T) {
 		seededID := uuid.NewV7()
-		if _, err := repo.Save(
+		if _, err := storage.Save(
 			ctx, domain.Product{ID: domain.ProductID(seededID), Name: "Boat", Price: testMoney(1000)},
 		); err != nil {
 			t.Fatalf("failed to save setup product: %v", err)
 		}
 
-		if _, err := repo.Save(
+		if _, err := storage.Save(
 			ctx, domain.Product{ID: domain.ProductID(seededID), Name: "Plane", Price: testMoney(10000)},
 		); err == nil {
 			t.Fatal("expected error")
@@ -106,11 +106,11 @@ func TestPostgres_Save(t *testing.T) {
 }
 
 func TestPostgres_FindByID(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	id := uuid.NewV7()
-	if _, err := repo.Save(
+	if _, err := storage.Save(
 		ctx, domain.Product{ID: domain.ProductID(id), Name: "Car", Price: testMoney(1050)},
 	); err != nil {
 		t.Fatalf("failed to save product: %v", err)
@@ -135,7 +135,7 @@ func TestPostgres_FindByID(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := repo.FindByID(ctx, domain.ProductID(tt.id))
+			p, err := storage.FindByID(ctx, domain.ProductID(tt.id))
 			if tt.wantErr {
 				if !errors.Is(err, domain.ErrNotFound) {
 					t.Fatalf("expected domain.ErrNotFound, got %v", err)
@@ -154,7 +154,7 @@ func TestPostgres_FindByID(t *testing.T) {
 }
 
 func TestPostgres_FindAll(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	const (
@@ -162,7 +162,7 @@ func TestPostgres_FindAll(t *testing.T) {
 		allLimit = 50
 	)
 
-	page, err := repo.FindAll(ctx, domain.Cursor{}, allLimit)
+	page, err := storage.FindAll(ctx, domain.Cursor{}, allLimit)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -173,13 +173,13 @@ func TestPostgres_FindAll(t *testing.T) {
 	p1 := domain.Product{ID: domain.ProductID(uuid.NewV7()), Name: "P1", Price: testMoney(100)}
 	p2 := domain.Product{ID: domain.ProductID(uuid.NewV7()), Name: "P2", Price: testMoney(200)}
 	for _, p := range []domain.Product{p1, p2} {
-		if _, err := repo.Save(ctx, p); err != nil {
+		if _, err := storage.Save(ctx, p); err != nil {
 			t.Fatalf("failed to save product: %v", err)
 		}
 	}
 	want := []uuid.UUID{uuid.UUID(p1.ID), uuid.UUID(p2.ID)}
 
-	page, err = repo.FindAll(ctx, domain.Cursor{}, allLimit)
+	page, err = storage.FindAll(ctx, domain.Cursor{}, allLimit)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestPostgres_FindAll(t *testing.T) {
 		t.Errorf("full page: got %v, want %v", got, want)
 	}
 
-	first, err := repo.FindAll(ctx, domain.Cursor{}, pageSize)
+	first, err := storage.FindAll(ctx, domain.Cursor{}, pageSize)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestPostgres_FindAll(t *testing.T) {
 	}
 
 	cursor := domain.NewCursor(uuid.UUID(p1.ID))
-	second, err := repo.FindAll(ctx, cursor, pageSize)
+	second, err := storage.FindAll(ctx, cursor, pageSize)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestPostgres_FindAll(t *testing.T) {
 	}
 
 	cursor = domain.NewCursor(uuid.UUID(p2.ID))
-	tail, err := repo.FindAll(ctx, cursor, pageSize)
+	tail, err := storage.FindAll(ctx, cursor, pageSize)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -232,11 +232,11 @@ func productIDs(products []domain.Product) []uuid.UUID {
 }
 
 func TestPostgres_Update(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	id := uuid.NewV7()
-	if _, err := repo.Save(
+	if _, err := storage.Save(
 		ctx, domain.Product{ID: domain.ProductID(id), Name: "OldName", Price: testMoney(1000), Stock: 5},
 	); err != nil {
 		t.Fatalf("failed to save product: %v", err)
@@ -270,7 +270,7 @@ func TestPostgres_Update(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			updated, err := repo.Update(ctx, tt.product)
+			updated, err := storage.Update(ctx, tt.product)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("expected error")
@@ -298,11 +298,11 @@ func TestPostgres_Update(t *testing.T) {
 }
 
 func TestPostgres_Delete(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	id := uuid.NewV7()
-	if _, err := repo.Save(
+	if _, err := storage.Save(
 		ctx, domain.Product{ID: domain.ProductID(id), Name: "ToDelete", Price: testMoney(1000)},
 	); err != nil {
 		t.Fatalf("failed to save product: %v", err)
@@ -327,7 +327,7 @@ func TestPostgres_Delete(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := repo.Delete(ctx, domain.ProductID(tt.id))
+			err := storage.Delete(ctx, domain.ProductID(tt.id))
 			if tt.wantErr {
 				if !errors.Is(err, domain.ErrNotFound) {
 					t.Fatalf("expected domain.ErrNotFound, got %v", err)
@@ -337,7 +337,7 @@ func TestPostgres_Delete(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			_, err = repo.FindByID(ctx, domain.ProductID(tt.id))
+			_, err = storage.FindByID(ctx, domain.ProductID(tt.id))
 			if !errors.Is(err, domain.ErrNotFound) {
 				t.Fatalf("expected domain.ErrNotFound after deletion, got %v", err)
 			}
@@ -346,32 +346,32 @@ func TestPostgres_Delete(t *testing.T) {
 }
 
 func TestPostgres_Delete_BlockedByOrders(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	id := uuid.NewV7()
-	if _, err := repo.Save(
+	if _, err := storage.Save(
 		ctx, domain.Product{ID: domain.ProductID(id), Name: "Widget", Price: testMoney(1000), Stock: 5},
 	); err != nil {
 		t.Fatalf("failed to seed product: %v", err)
 	}
-	if _, _, err := repo.CreateOrder(
+	if _, _, err := storage.CreateOrder(
 		ctx, testOrder(uuid.NewV7(), id, 1), freshIdem(),
 	); err != nil {
 		t.Fatalf("failed to purchase: %v", err)
 	}
 
-	if err := repo.Delete(ctx, domain.ProductID(id)); !errors.Is(err, domain.ErrProductInUse) {
+	if err := storage.Delete(ctx, domain.ProductID(id)); !errors.Is(err, domain.ErrProductInUse) {
 		t.Fatalf("got %v, want domain.ErrProductInUse", err)
 	}
 	// the product must survive the refused delete
-	if _, err := repo.FindByID(ctx, domain.ProductID(id)); err != nil {
+	if _, err := storage.FindByID(ctx, domain.ProductID(id)); err != nil {
 		t.Errorf("product missing after refused delete: %v", err)
 	}
 }
 
 func TestPostgres_CreateOrder(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	tests := []struct {
@@ -400,7 +400,7 @@ func TestPostgres_CreateOrder(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			id := uuid.NewV7()
-			if _, err := repo.Save(
+			if _, err := storage.Save(
 				ctx, domain.Product{
 					ID: domain.ProductID(id), Name: "Widget", Price: testMoney(1000), Stock: tt.seedStock,
 				},
@@ -409,19 +409,19 @@ func TestPostgres_CreateOrder(t *testing.T) {
 			}
 
 			order := testOrder(uuid.NewV7(), id, tt.qty)
-			placed, _, err := repo.CreateOrder(ctx, order, freshIdem())
+			placed, _, err := storage.CreateOrder(ctx, order, freshIdem())
 			if tt.wantErrIs != nil {
 				if !errors.Is(err, tt.wantErrIs) {
 					t.Fatalf("got %v, want %v", err, tt.wantErrIs)
 				}
-				got, err := repo.FindByID(ctx, domain.ProductID(id))
+				got, err := storage.FindByID(ctx, domain.ProductID(id))
 				if err != nil {
 					t.Fatalf("failed to reload product: %v", err)
 				}
 				if got.Stock != tt.seedStock {
 					t.Errorf("stock changed on failed purchase: got %d, want %d", got.Stock, tt.seedStock)
 				}
-				page, ferr := repo.FindOrders(ctx, order.UserID, domain.Cursor{}, 10)
+				page, ferr := storage.FindOrders(ctx, order.UserID, domain.Cursor{}, 10)
 				if ferr != nil || len(page.Items) != 0 {
 					t.Errorf("failed purchase left an order: err %v, items %+v", ferr, page.Items)
 				}
@@ -431,7 +431,7 @@ func TestPostgres_CreateOrder(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			reloaded, err := repo.FindByID(ctx, domain.ProductID(id))
+			reloaded, err := storage.FindByID(ctx, domain.ProductID(id))
 			if err != nil {
 				t.Fatalf("failed to reload product: %v", err)
 			}
@@ -455,7 +455,7 @@ func TestPostgres_CreateOrder(t *testing.T) {
 	}
 
 	t.Run("non-existing product", func(t *testing.T) {
-		_, _, err := repo.CreateOrder(
+		_, _, err := storage.CreateOrder(
 			ctx, testOrder(uuid.NewV7(), uuid.NewV7(), 1), freshIdem(),
 		)
 		if !errors.Is(err, domain.ErrNotFound) {
@@ -465,7 +465,7 @@ func TestPostgres_CreateOrder(t *testing.T) {
 }
 
 func TestPostgres_CreateOrder_OversellInvariant(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	const (
@@ -475,7 +475,7 @@ func TestPostgres_CreateOrder_OversellInvariant(t *testing.T) {
 	)
 
 	id := uuid.NewV7()
-	if _, err := repo.Save(
+	if _, err := storage.Save(
 		ctx, domain.Product{ID: domain.ProductID(id), Name: "Widget", Price: testMoney(1000), Stock: initialStock},
 	); err != nil {
 		t.Fatalf("failed to seed product: %v", err)
@@ -490,7 +490,7 @@ func TestPostgres_CreateOrder_OversellInvariant(t *testing.T) {
 	for range concurrentBuyers {
 		wg.Go(func() {
 			<-start
-			if _, _, err := repo.CreateOrder(
+			if _, _, err := storage.CreateOrder(
 				ctx, testOrder(uuid.NewV7(), id, 1), freshIdem(),
 			); err != nil {
 				if !errors.Is(err, domain.ErrInsufficientStock) {
@@ -513,7 +513,7 @@ func TestPostgres_CreateOrder_OversellInvariant(t *testing.T) {
 		t.Errorf("got %d insufficient-stock errors, want %d", got, deniedBuyers)
 	}
 
-	final, err := repo.FindByID(ctx, domain.ProductID(id))
+	final, err := storage.FindByID(ctx, domain.ProductID(id))
 	if err != nil {
 		t.Fatalf("failed to reload product: %v", err)
 	}

@@ -24,13 +24,13 @@ type outboxRowState struct {
 }
 
 func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
-	repo := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
+	storage := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
 	ctx := t.Context()
 
-	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated, event.TypeCreated)
+	seedOutboxRows(t, storage, event.TypeCreated, event.TypeCreated, event.TypeCreated)
 
 	var published []event.Record
-	n, full, err := repo.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
+	n, full, err := storage.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
 		published = append(published, r)
 		return nil
 	})
@@ -54,20 +54,20 @@ func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
 			t.Errorf("record %d: invalid payload %q", i, r.Payload)
 		}
 	}
-	if got := outboxState(t, repo); len(got) != 0 {
+	if got := outboxState(t, storage); len(got) != 0 {
 		t.Errorf("outbox not drained: %d rows left", len(got))
 	}
 }
 
 func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
-	repo := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
+	storage := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
 	ctx := t.Context()
 
-	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated)
+	seedOutboxRows(t, storage, event.TypeCreated, event.TypeCreated)
 
 	// First row publishes, the second hits a "broker down" error: fail-fast.
 	var calls int
-	n, _, err := repo.DrainBatch(ctx, func(context.Context, event.Record) error {
+	n, _, err := storage.DrainBatch(ctx, func(context.Context, event.Record) error {
 		calls++
 		if calls == 2 {
 			return errors.New("broker down")
@@ -82,7 +82,7 @@ func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
 	}
 
 	// The published row is committed, the failed one stays untouched and still due.
-	rows := outboxState(t, repo)
+	rows := outboxState(t, storage)
 	if len(rows) != 1 {
 		t.Fatalf("got %d outbox rows, want 1", len(rows))
 	}
@@ -93,7 +93,7 @@ func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
 		t.Error("transient failure delayed next_attempt_at")
 	}
 
-	n, _, err = repo.DrainBatch(ctx, func(context.Context, event.Record) error { return nil })
+	n, _, err = storage.DrainBatch(ctx, func(context.Context, event.Record) error { return nil })
 	if err != nil || n != 1 {
 		t.Fatalf("redrain: got n=%d err=%v, want 1 <nil>", n, err)
 	}
@@ -101,14 +101,14 @@ func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
 
 // TestOutbox_DrainFinalizesAfterCancel stops the relay after the first publish, like a shutdown.
 func TestOutbox_DrainFinalizesAfterCancel(t *testing.T) {
-	repo := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
+	storage := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: 3}, noLog)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated, event.TypeCreated)
+	seedOutboxRows(t, storage, event.TypeCreated, event.TypeCreated, event.TypeCreated)
 
 	var calls int
-	n, _, err := repo.DrainBatch(ctx, func(ctx context.Context, _ event.Record) error {
+	n, _, err := storage.DrainBatch(ctx, func(ctx context.Context, _ event.Record) error {
 		calls++
 		if calls == 1 {
 			cancel()
@@ -123,17 +123,17 @@ func TestOutbox_DrainFinalizesAfterCancel(t *testing.T) {
 		t.Fatalf("got n=%d, want 1", n)
 	}
 
-	if rows := outboxState(t, repo); len(rows) != 2 {
+	if rows := outboxState(t, storage); len(rows) != 2 {
 		t.Fatalf("got %d outbox rows, want 2", len(rows))
 	}
 }
 
 func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 	const maxAttempts = 2
-	repo := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: maxAttempts}, noLog)
+	storage := newStore(pgtest.MigratedPool(t), Config{BatchSize: 10, MaxAttempts: maxAttempts}, noLog)
 	ctx := t.Context()
 
-	seedOutboxRows(t, repo, event.TypeCreated, event.TypeUpdated)
+	seedOutboxRows(t, storage, event.TypeCreated, event.TypeUpdated)
 	poisonCreated := func(_ context.Context, r event.Record) error {
 		if r.Type == event.TypeCreated {
 			return fmt.Errorf("%w: unroutable", event.ErrUndeliverable)
@@ -142,14 +142,14 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 	}
 
 	// Poison does not stop the batch and costs an attempt with backoff.
-	n, _, err := repo.DrainBatch(ctx, poisonCreated)
+	n, _, err := storage.DrainBatch(ctx, poisonCreated)
 	if err != nil {
 		t.Fatalf("drain: %v", err)
 	}
 	if n != 1 {
 		t.Fatalf("got n=%d, want 1", n)
 	}
-	rows := outboxState(t, repo)
+	rows := outboxState(t, storage)
 	if len(rows) != 1 || rows[0].eventType != event.TypeCreated {
 		t.Fatalf("unexpected outbox state: %+v", rows)
 	}
@@ -161,16 +161,16 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 	}
 
 	// Not due yet: nothing to claim.
-	if n, _, err := repo.DrainBatch(ctx, poisonCreated); n != 0 || err != nil {
+	if n, _, err := storage.DrainBatch(ctx, poisonCreated); n != 0 || err != nil {
 		t.Fatalf("backed-off drain: got n=%d err=%v, want 0 <nil>", n, err)
 	}
 
 	// At maxAttempts the row moves to outbox_dead with its last error.
-	makeOutboxDue(t, repo)
-	if _, _, err := repo.DrainBatch(ctx, poisonCreated); err != nil {
+	makeOutboxDue(t, storage)
+	if _, _, err := storage.DrainBatch(ctx, poisonCreated); err != nil {
 		t.Fatalf("final drain: %v", err)
 	}
-	if rows := outboxState(t, repo); len(rows) != 0 {
+	if rows := outboxState(t, storage); len(rows) != 0 {
 		t.Errorf("outbox not empty: %+v", rows)
 	}
 
@@ -179,7 +179,7 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 		attempts  int32
 		lastError string
 	)
-	row := repo.pool.QueryRow(ctx, `SELECT event_type, attempts, last_error FROM outbox_dead`)
+	row := storage.pool.QueryRow(ctx, `SELECT event_type, attempts, last_error FROM outbox_dead`)
 	if err := row.Scan(&eventType, &attempts, &lastError); err != nil {
 		t.Fatalf("scan outbox_dead: %v", err)
 	}
@@ -193,14 +193,14 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 
 // TestOutbox_DrainSkipsLockedRows drains beside an open claim, with a deadline so a lock wait fails.
 func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
-	repo := newStore(pgtest.MigratedPool(t), Config{BatchSize: 1, MaxAttempts: 3}, noLog)
-	seedOutboxRows(t, repo, event.TypeCreated, event.TypeCreated)
-	held := holdClaim(t, repo)
+	storage := newStore(pgtest.MigratedPool(t), Config{BatchSize: 1, MaxAttempts: 3}, noLog)
+	seedOutboxRows(t, storage, event.TypeCreated, event.TypeCreated)
+	held := holdClaim(t, storage)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var published uuid.UUID
-	n, full, err := repo.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
+	n, full, err := storage.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
 		published = r.MessageID
 		return nil
 	})
@@ -216,9 +216,9 @@ func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
 }
 
 // outboxState returns all outbox rows in id order.
-func outboxState(t *testing.T, repo *pgStore) []outboxRowState {
+func outboxState(t *testing.T, storage *pgStore) []outboxRowState {
 	t.Helper()
-	rows, err := repo.pool.Query(t.Context(),
+	rows, err := storage.pool.Query(t.Context(),
 		`SELECT message_id, event_type, attempts, next_attempt_at <= now()
 		 FROM outbox ORDER BY id`)
 	if err != nil {
@@ -243,9 +243,9 @@ func outboxState(t *testing.T, repo *pgStore) []outboxRowState {
 }
 
 // seedOutboxRows commits one event per type through Insert, the way a store write does.
-func seedOutboxRows(t *testing.T, repo *pgStore, eventTypes ...string) {
+func seedOutboxRows(t *testing.T, storage *pgStore, eventTypes ...string) {
 	t.Helper()
-	tx, err := repo.pool.Begin(t.Context())
+	tx, err := storage.pool.Begin(t.Context())
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
@@ -264,9 +264,9 @@ func seedOutboxRows(t *testing.T, repo *pgStore, eventTypes ...string) {
 }
 
 // makeOutboxDue clears every row's retry backoff.
-func makeOutboxDue(t *testing.T, repo *pgStore) {
+func makeOutboxDue(t *testing.T, storage *pgStore) {
 	t.Helper()
-	if _, err := repo.pool.Exec(
+	if _, err := storage.pool.Exec(
 		t.Context(),
 		`UPDATE outbox SET next_attempt_at = now()`,
 	); err != nil {
@@ -275,9 +275,9 @@ func makeOutboxDue(t *testing.T, repo *pgStore) {
 }
 
 // holdClaim claims one row the way a relay does and keeps its tx open until the test ends.
-func holdClaim(t *testing.T, repo *pgStore) uuid.UUID {
+func holdClaim(t *testing.T, storage *pgStore) uuid.UUID {
 	t.Helper()
-	tx, err := repo.pool.Begin(t.Context())
+	tx, err := storage.pool.Begin(t.Context())
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}

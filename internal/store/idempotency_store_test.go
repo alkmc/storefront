@@ -13,14 +13,14 @@ import (
 )
 
 func TestPostgres_CreateOrder_IdempotentReplay(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
-	productID := seedProduct(t, repo, 5)
+	productID := seedProduct(t, storage, 5)
 	userID := uuid.NewV7()
 	idem := domain.IdempotencyKey("key-1")
 
-	first, firstReplayed, err := repo.CreateOrder(ctx, testOrder(userID, productID, 2), idem)
+	first, firstReplayed, err := storage.CreateOrder(ctx, testOrder(userID, productID, 2), idem)
 	if err != nil {
 		t.Fatalf("first call: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestPostgres_CreateOrder_IdempotentReplay(t *testing.T) {
 		t.Error("first call must not be a replay")
 	}
 
-	replay, replayReplayed, err := repo.CreateOrder(ctx, testOrder(userID, productID, 2), idem)
+	replay, replayReplayed, err := storage.CreateOrder(ctx, testOrder(userID, productID, 2), idem)
 	if err != nil {
 		t.Fatalf("second call: %v", err)
 	}
@@ -42,10 +42,10 @@ func TestPostgres_CreateOrder_IdempotentReplay(t *testing.T) {
 	}
 
 	// stock decremented exactly once and only one order exists
-	if s := productStock(t, repo, productID); s != 3 {
+	if s := productStock(t, storage, productID); s != 3 {
 		t.Errorf("stock %d, want 3 (single decrement)", s)
 	}
-	page, err := repo.FindOrders(ctx, domain.UserID(userID), domain.Cursor{}, 10)
+	page, err := storage.FindOrders(ctx, domain.UserID(userID), domain.Cursor{}, 10)
 	if err != nil {
 		t.Fatalf("list orders: %v", err)
 	}
@@ -55,75 +55,75 @@ func TestPostgres_CreateOrder_IdempotentReplay(t *testing.T) {
 }
 
 func TestPostgres_CreateOrder_IdempotencyMismatch(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
-	productID := seedProduct(t, repo, 5)
+	productID := seedProduct(t, storage, 5)
 	userID := uuid.NewV7()
 	key := domain.IdempotencyKey("key-x")
 
-	if _, _, err := repo.CreateOrder(ctx, testOrder(userID, productID, 2), key); err != nil {
+	if _, _, err := storage.CreateOrder(ctx, testOrder(userID, productID, 2), key); err != nil {
 		t.Fatalf("first call: %v", err)
 	}
 
 	// same key, different payload
-	if _, _, err := repo.CreateOrder(ctx, testOrder(userID, productID, 3), key); !errors.Is(
+	if _, _, err := storage.CreateOrder(ctx, testOrder(userID, productID, 3), key); !errors.Is(
 		err, domain.ErrIdempotencyMismatch,
 	) {
 		t.Fatalf("got %v, want domain.ErrIdempotencyMismatch", err)
 	}
 
 	// the rejected mismatch changed nothing
-	if s := productStock(t, repo, productID); s != 3 {
+	if s := productStock(t, storage, productID); s != 3 {
 		t.Errorf("stock %d, want 3 (mismatch must not decrement)", s)
 	}
 }
 
 func TestPostgres_CreateOrder_KeyReusableAfterFailure(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
-	productID := seedProduct(t, repo, 1)
+	productID := seedProduct(t, storage, 1)
 	userID := uuid.NewV7()
 	key := domain.IdempotencyKey("retry-key")
 
 	// a failed purchase must not persist the key
-	if _, _, err := repo.CreateOrder(ctx, testOrder(userID, productID, 2), key); !errors.Is(
+	if _, _, err := storage.CreateOrder(ctx, testOrder(userID, productID, 2), key); !errors.Is(
 		err, domain.ErrInsufficientStock,
 	) {
 		t.Fatalf("got %v, want domain.ErrInsufficientStock", err)
 	}
 
 	// same key, satisfiable payload: a leftover row would have made this a mismatch, not a success
-	_, replayed, err := repo.CreateOrder(ctx, testOrder(userID, productID, 1), key)
+	_, replayed, err := storage.CreateOrder(ctx, testOrder(userID, productID, 1), key)
 	if err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	if replayed {
 		t.Error("retry after a failed purchase must not replay")
 	}
-	if s := productStock(t, repo, productID); s != 0 {
+	if s := productStock(t, storage, productID); s != 0 {
 		t.Errorf("stock %d, want 0", s)
 	}
 }
 
 func TestPostgres_CreateOrder_ExpiredKeyReexecutes(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
-	productID := seedProduct(t, repo, 5)
+	productID := seedProduct(t, storage, 5)
 	userID := uuid.NewV7()
 	idem := domain.IdempotencyKey("expiring-key")
 
-	first, _, err := repo.CreateOrder(ctx, testOrder(userID, productID, 2), idem)
+	first, _, err := storage.CreateOrder(ctx, testOrder(userID, productID, 2), idem)
 	if err != nil {
 		t.Fatalf("first call: %v", err)
 	}
 
-	expireKey(t, repo, userID, idem)
+	expireKey(t, storage, userID, idem)
 
 	// same key and payload, but a reclaimed key buys anew
-	second, replayed, err := repo.CreateOrder(ctx, testOrder(userID, productID, 2), idem)
+	second, replayed, err := storage.CreateOrder(ctx, testOrder(userID, productID, 2), idem)
 	if err != nil {
 		t.Fatalf("reclaim call: %v", err)
 	}
@@ -133,12 +133,12 @@ func TestPostgres_CreateOrder_ExpiredKeyReexecutes(t *testing.T) {
 	if second.ID == first.ID {
 		t.Error("reclaim must create a new order")
 	}
-	if s := productStock(t, repo, productID); s != 1 {
+	if s := productStock(t, storage, productID); s != 1 {
 		t.Errorf("stock %d, want 1 (two decrements)", s)
 	}
 
 	// the reclaimed key now replays the second order, not the first
-	replay, replayed, err := repo.CreateOrder(ctx, testOrder(userID, productID, 2), idem)
+	replay, replayed, err := storage.CreateOrder(ctx, testOrder(userID, productID, 2), idem)
 	if err != nil {
 		t.Fatalf("replay call: %v", err)
 	}
@@ -151,57 +151,57 @@ func TestPostgres_CreateOrder_ExpiredKeyReexecutes(t *testing.T) {
 }
 
 func TestPostgres_CreateOrder_IdempotentUnderConcurrency(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 
 	const buyers = 10
-	productID := seedProduct(t, repo, 5)
+	productID := seedProduct(t, storage, 5)
 	userID := uuid.NewV7()
 	idem := domain.IdempotencyKey("same-key")
 
-	ids := concurrentCreateOrders(t, repo, buyers, userID, productID, 1, idem)
+	ids := concurrentCreateOrders(t, storage, buyers, userID, productID, 1, idem)
 	if len(ids) != 1 {
 		t.Errorf("got %d distinct order ids, want 1 (all replay one order)", len(ids))
 	}
-	if s := productStock(t, repo, productID); s != 4 {
+	if s := productStock(t, storage, productID); s != 4 {
 		t.Errorf("stock %d, want 4 (exactly one decrement)", s)
 	}
 }
 
 func TestPostgres_CreateOrder_ExpiredKeyReexecutesOnce(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	const buyers = 10
-	productID := seedProduct(t, repo, 5)
+	productID := seedProduct(t, storage, 5)
 	userID := uuid.NewV7()
 	idem := domain.IdempotencyKey("reclaim-key")
 
-	first, _, err := repo.CreateOrder(ctx, testOrder(userID, productID, 1), idem)
+	first, _, err := storage.CreateOrder(ctx, testOrder(userID, productID, 1), idem)
 	if err != nil {
 		t.Fatalf("first call: %v", err)
 	}
 
-	expireKey(t, repo, userID, idem)
+	expireKey(t, storage, userID, idem)
 
-	ids := concurrentCreateOrders(t, repo, buyers, userID, productID, 1, idem)
+	ids := concurrentCreateOrders(t, storage, buyers, userID, productID, 1, idem)
 	if len(ids) != 1 {
 		t.Fatalf("got %d distinct order ids, want 1 (one reclaims, the rest replay it)", len(ids))
 	}
 	if _, replayedOld := ids[uuid.UUID(first.ID)]; replayedOld {
 		t.Error("burst replayed the expired order instead of reclaiming")
 	}
-	if s := productStock(t, repo, productID); s != 3 {
+	if s := productStock(t, storage, productID); s != 3 {
 		t.Errorf("stock %d, want 3 (initial plus exactly one reclaim decrement)", s)
 	}
 }
 
 func TestPostgres_PurgeIdempotencyKeys(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	seed := func(key, expiresIn string) {
 		t.Helper()
-		if _, err := repo.pool.Exec(
+		if _, err := storage.pool.Exec(
 			ctx,
 			`INSERT INTO idempotency_keys (user_id, key, request_hash, expires_at)
 			 VALUES ($1, $2, '\x00', now() + `+expiresIn+`)`,
@@ -213,7 +213,7 @@ func TestPostgres_PurgeIdempotencyKeys(t *testing.T) {
 	seed("expired", "interval '-1 hour'")
 	seed("live", "interval '1 hour'")
 
-	n, err := repo.PurgeIdempotencyKeys(ctx)
+	n, err := storage.PurgeIdempotencyKeys(ctx)
 	if err != nil {
 		t.Fatalf("purge: %v", err)
 	}
@@ -223,9 +223,9 @@ func TestPostgres_PurgeIdempotencyKeys(t *testing.T) {
 }
 
 // expireKey backdates the key TTL so the next CreateOrder reclaims it instead of replaying.
-func expireKey(t *testing.T, repo *Postgres, userID uuid.UUID, idem domain.IdempotencyKey) {
+func expireKey(t *testing.T, storage *Postgres, userID uuid.UUID, idem domain.IdempotencyKey) {
 	t.Helper()
-	if _, err := repo.pool.Exec(
+	if _, err := storage.pool.Exec(
 		t.Context(),
 		`UPDATE idempotency_keys SET expires_at = now() - interval '1 hour' WHERE user_id = $1 AND key = $2`,
 		userID, string(idem),
@@ -236,7 +236,7 @@ func expireKey(t *testing.T, repo *Postgres, userID uuid.UUID, idem domain.Idemp
 
 // concurrentCreateOrders fires n same-key CreateOrder calls at once and returns the distinct order ids.
 func concurrentCreateOrders(
-	t *testing.T, repo *Postgres, n int, userID, productID uuid.UUID, qty int64, idem domain.IdempotencyKey,
+	t *testing.T, storage *Postgres, n int, userID, productID uuid.UUID, qty int64, idem domain.IdempotencyKey,
 ) map[uuid.UUID]struct{} {
 	t.Helper()
 	ctx := t.Context()
@@ -249,7 +249,7 @@ func concurrentCreateOrders(
 	for range n {
 		wg.Go(func() {
 			<-start
-			order, _, err := repo.CreateOrder(ctx, testOrder(userID, productID, qty), idem)
+			order, _, err := storage.CreateOrder(ctx, testOrder(userID, productID, qty), idem)
 			if err != nil {
 				t.Errorf("concurrent CreateOrder: %v", err)
 				return

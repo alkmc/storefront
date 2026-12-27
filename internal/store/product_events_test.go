@@ -13,34 +13,34 @@ import (
 )
 
 func TestPostgres_WritesEmitEventsInTx(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	id := uuid.NewV7()
-	if _, err := repo.Save(
+	if _, err := storage.Save(
 		ctx, domain.Product{ID: domain.ProductID(id), Name: "Car", Price: testMoney(1000), Stock: 5},
 	); err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	if _, err := repo.Update(
+	if _, err := storage.Update(
 		ctx, domain.Product{ID: domain.ProductID(id), Name: "Sedan", Price: testMoney(1200)},
 	); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if _, _, err := repo.CreateOrder(
+	if _, _, err := storage.CreateOrder(
 		ctx, testOrder(uuid.NewV7(), id, 2), freshIdem(),
 	); err != nil {
 		t.Fatalf("purchase: %v", err)
 	}
 	// the FK from orders blocks the delete, clear the order first to keep the full lifecycle
-	if _, err := repo.pool.Exec(ctx, `DELETE FROM orders WHERE product_id = $1`, id); err != nil {
+	if _, err := storage.pool.Exec(ctx, `DELETE FROM orders WHERE product_id = $1`, id); err != nil {
 		t.Fatalf("clear orders: %v", err)
 	}
-	if err := repo.Delete(ctx, domain.ProductID(id)); err != nil {
+	if err := storage.Delete(ctx, domain.ProductID(id)); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 
-	rows := outboxState(t, repo)
+	rows := outboxState(t, storage)
 	if len(rows) != 4 {
 		t.Fatalf("got %d outbox rows, want 4", len(rows))
 	}
@@ -85,17 +85,17 @@ func TestPostgres_WritesEmitEventsInTx(t *testing.T) {
 	}
 
 	// A rolled-back write leaves no event behind.
-	if _, _, err := repo.CreateOrder(
+	if _, _, err := storage.CreateOrder(
 		ctx, testOrder(uuid.NewV7(), id, 1), freshIdem(),
 	); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("purchase after delete: got %v, want ErrNotFound", err)
 	}
-	if _, err := repo.Save(
+	if _, err := storage.Save(
 		ctx, domain.Product{ID: domain.ProductID(uuid.NewV7()), Name: "Bike", Price: testMoney(-1)},
 	); err == nil {
 		t.Fatal("save with negative price: expected error")
 	}
-	if got := outboxState(t, repo); len(got) != 4 {
+	if got := outboxState(t, storage); len(got) != 4 {
 		t.Errorf("failed writes added outbox rows: got %d, want 4", len(got))
 	}
 }
@@ -107,9 +107,9 @@ type outboxRowState struct {
 }
 
 // outboxState returns all outbox rows in id order.
-func outboxState(t *testing.T, repo *Postgres) []outboxRowState {
+func outboxState(t *testing.T, storage *Postgres) []outboxRowState {
 	t.Helper()
-	rows, err := repo.pool.Query(t.Context(),
+	rows, err := storage.pool.Query(t.Context(),
 		`SELECT message_id, event_type, payload FROM outbox ORDER BY id`)
 	if err != nil {
 		t.Fatalf("query outbox: %v", err)

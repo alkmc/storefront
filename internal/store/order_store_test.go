@@ -13,23 +13,23 @@ import (
 )
 
 func TestPostgres_FindOrder(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	productID := uuid.NewV7()
-	if _, err := repo.Save(
+	if _, err := storage.Save(
 		ctx, domain.Product{ID: domain.ProductID(productID), Name: "Widget", Price: testMoney(1000), Stock: 5},
 	); err != nil {
 		t.Fatalf("failed to seed product: %v", err)
 	}
 	owner := uuid.NewV7()
 	stranger := uuid.NewV7()
-	placed, _, err := repo.CreateOrder(ctx, testOrder(owner, productID, 2), freshIdem())
+	placed, _, err := storage.CreateOrder(ctx, testOrder(owner, productID, 2), freshIdem())
 	if err != nil {
 		t.Fatalf("failed to purchase: %v", err)
 	}
 
-	got, err := repo.FindOrder(ctx, domain.UserID(owner), placed.ID)
+	got, err := storage.FindOrder(ctx, domain.UserID(owner), placed.ID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -37,10 +37,12 @@ func TestPostgres_FindOrder(t *testing.T) {
 		t.Errorf("reloaded order mismatch (-placed +got):\n%s", diff)
 	}
 
-	if _, err := repo.FindOrder(ctx, domain.UserID(stranger), placed.ID); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := storage.FindOrder(
+		ctx, domain.UserID(stranger), placed.ID,
+	); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("foreign order: got %v, want domain.ErrNotFound", err)
 	}
-	if _, err := repo.FindOrder(
+	if _, err := storage.FindOrder(
 		ctx, domain.UserID(owner), domain.OrderID(uuid.NewV7()),
 	); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("missing order: got %v, want domain.ErrNotFound", err)
@@ -48,7 +50,7 @@ func TestPostgres_FindOrder(t *testing.T) {
 }
 
 func TestPostgres_FindOrders(t *testing.T) {
-	repo := setupTestContainerDB(t)
+	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
 	const (
@@ -57,7 +59,7 @@ func TestPostgres_FindOrders(t *testing.T) {
 	)
 
 	productID := uuid.NewV7()
-	if _, err := repo.Save(
+	if _, err := storage.Save(
 		ctx, domain.Product{ID: domain.ProductID(productID), Name: "Widget", Price: testMoney(1000), Stock: 10},
 	); err != nil {
 		t.Fatalf("failed to seed product: %v", err)
@@ -68,14 +70,14 @@ func TestPostgres_FindOrders(t *testing.T) {
 
 	placed := make([]domain.OrderID, 0, aliceOrderCount)
 	for range aliceOrderCount {
-		placed = append(placed, purchaseOrder(t, repo, alice, productID))
+		placed = append(placed, purchaseOrder(t, storage, alice, productID))
 	}
 	wantNewestFirst := slices.Clone(placed)
 	slices.Reverse(wantNewestFirst)
 
-	purchaseOrder(t, repo, bob, productID)
+	purchaseOrder(t, storage, bob, productID)
 
-	first, err := repo.FindOrders(ctx, alice, domain.Cursor{}, pageSize)
+	first, err := storage.FindOrders(ctx, alice, domain.Cursor{}, pageSize)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -87,7 +89,7 @@ func TestPostgres_FindOrders(t *testing.T) {
 	}
 
 	cursor := domain.NewCursor(uuid.UUID(first.Items[len(first.Items)-1].ID))
-	second, err := repo.FindOrders(ctx, alice, cursor, pageSize)
+	second, err := storage.FindOrders(ctx, alice, cursor, pageSize)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -98,7 +100,7 @@ func TestPostgres_FindOrders(t *testing.T) {
 		t.Errorf("second page: got %v, want %v", got, wantNewestFirst[pageSize:])
 	}
 
-	empty, err := repo.FindOrders(ctx, domain.UserID(uuid.NewV7()), domain.Cursor{}, pageSize)
+	empty, err := storage.FindOrders(ctx, domain.UserID(uuid.NewV7()), domain.Cursor{}, pageSize)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -107,9 +109,11 @@ func TestPostgres_FindOrders(t *testing.T) {
 	}
 }
 
-func purchaseOrder(t *testing.T, repo *Postgres, userID domain.UserID, productID uuid.UUID) domain.OrderID {
+func purchaseOrder(
+	t *testing.T, storage *Postgres, userID domain.UserID, productID uuid.UUID,
+) domain.OrderID {
 	t.Helper()
-	order, _, err := repo.CreateOrder(
+	order, _, err := storage.CreateOrder(
 		t.Context(), testOrder(uuid.UUID(userID), productID, 1), freshIdem(),
 	)
 	if err != nil {

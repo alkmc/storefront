@@ -37,10 +37,10 @@ func freshIdem() domain.IdempotencyKey {
 }
 
 // seedProduct saves a product with the given stock and returns its id.
-func seedProduct(t *testing.T, repo *Postgres, stock int64) uuid.UUID {
+func seedProduct(t *testing.T, storage *Postgres, stock int64) uuid.UUID {
 	t.Helper()
 	id := uuid.NewV7()
-	if _, err := repo.Save(
+	if _, err := storage.Save(
 		t.Context(), domain.Product{ID: domain.ProductID(id), Name: "Widget", Price: testMoney(1000), Stock: stock},
 	); err != nil {
 		t.Fatalf("seed product: %v", err)
@@ -49,9 +49,9 @@ func seedProduct(t *testing.T, repo *Postgres, stock int64) uuid.UUID {
 }
 
 // productStock reloads the product and returns its current stock.
-func productStock(t *testing.T, repo *Postgres, id uuid.UUID) int64 {
+func productStock(t *testing.T, storage *Postgres, id uuid.UUID) int64 {
 	t.Helper()
-	got, err := repo.FindByID(t.Context(), domain.ProductID(id))
+	got, err := storage.FindByID(t.Context(), domain.ProductID(id))
 	if err != nil {
 		t.Fatalf("reload product: %v", err)
 	}
