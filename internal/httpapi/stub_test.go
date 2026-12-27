@@ -77,7 +77,8 @@ func (s *stubProcessor) Update(
 }
 
 func (s *stubProcessor) Delete(
-	ctx context.Context, id domain.ProductID) error {
+	ctx context.Context, id domain.ProductID,
+) error {
 	return s.delete(ctx, id)
 }
 
