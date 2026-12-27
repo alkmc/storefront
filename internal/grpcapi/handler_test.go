@@ -135,13 +135,16 @@ func TestHandler_CreateOrder(t *testing.T) {
 	sub := uuid.NewV7()
 	orderID := uuid.NewV7()
 	client := newOrderClient(t, stubProcessor{
-		CreateOrderFn: func(
-			_ context.Context, userID domain.UserID, pid domain.ProductID, qty int64, _ domain.IdempotencyKey,
-		) (domain.Order, bool, error) {
-			if userID != domain.UserID(sub) {
-				t.Errorf("got user %v, want %v", userID, sub)
+		CreateOrderFn: func(_ context.Context, req domain.OrderRequest) (domain.Order, bool, error) {
+			if req.UserID != domain.UserID(sub) {
+				t.Errorf("got user %v, want %v", req.UserID, sub)
 			}
-			o := domain.Order{ID: domain.OrderID(orderID), UserID: userID, ProductID: pid, Quantity: qty}
+			o := domain.Order{
+				ID:        domain.OrderID(orderID),
+				UserID:    req.UserID,
+				ProductID: req.ProductID,
+				Quantity:  req.Quantity,
+			}
 			return o, false, nil
 		},
 	})
@@ -296,8 +299,7 @@ func TestHandler_CreateOrder_ErrorMapping(t *testing.T) {
 		{
 			name: "insufficient stock",
 			proc: stubProcessor{
-				CreateOrderFn: func(context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-				) (domain.Order, bool, error) {
+				CreateOrderFn: func(context.Context, domain.OrderRequest) (domain.Order, bool, error) {
 					return domain.Order{}, false, domain.ErrInsufficientStock
 				},
 			},
@@ -334,13 +336,15 @@ func TestHandler_CreateOrder_Idempotency(t *testing.T) {
 
 	t.Run("replay sets the replayed metadata", func(t *testing.T) {
 		client := newOrderClient(t, stubProcessor{
-			CreateOrderFn: func(
-				_ context.Context, _ domain.UserID, pid domain.ProductID, qty int64, idem domain.IdempotencyKey,
-			) (domain.Order, bool, error) {
-				if idem == "" {
+			CreateOrderFn: func(_ context.Context, req domain.OrderRequest) (domain.Order, bool, error) {
+				if req.IdempotencyKey == "" {
 					t.Error("idempotency key not read from metadata")
 				}
-				o := domain.Order{ID: domain.OrderID(orderID), ProductID: pid, Quantity: qty}
+				o := domain.Order{
+					ID:        domain.OrderID(orderID),
+					ProductID: req.ProductID,
+					Quantity:  req.Quantity,
+				}
 				return o, true, nil
 			},
 		})
@@ -359,8 +363,7 @@ func TestHandler_CreateOrder_Idempotency(t *testing.T) {
 
 	t.Run("mismatch is InvalidArgument", func(t *testing.T) {
 		client := newOrderClient(t, stubProcessor{
-			CreateOrderFn: func(context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-			) (domain.Order, bool, error) {
+			CreateOrderFn: func(context.Context, domain.OrderRequest) (domain.Order, bool, error) {
 				return domain.Order{}, false, domain.ErrIdempotencyMismatch
 			},
 		})

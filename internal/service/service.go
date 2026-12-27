@@ -128,19 +128,23 @@ func (s *Service) Delete(ctx context.Context, id domain.ProductID) error {
 	return nil
 }
 
-// CreateOrder decrements stock and records an order owned by userID in one store tx.
-// A replay changes nothing in the store, so it skips the cache invalidation.
+// CreateOrder places an order. A replay leaves the stock unchanged, so it keeps the cached product.
 func (s *Service) CreateOrder(
-	ctx context.Context, userID domain.UserID, productID domain.ProductID, qty int64, idem domain.IdempotencyKey,
+	ctx context.Context, req domain.OrderRequest,
 ) (domain.Order, bool, error) {
-	o := domain.Order{ID: domain.OrderID(uuid.NewV7()), UserID: userID, ProductID: productID, Quantity: qty}
+	o := domain.Order{
+		ID:        domain.OrderID(uuid.NewV7()),
+		UserID:    req.UserID,
+		ProductID: req.ProductID,
+		Quantity:  req.Quantity,
+	}
 
-	order, replayed, err := s.store.CreateOrder(ctx, o, idem)
+	order, replayed, err := s.store.CreateOrder(ctx, o, req.IdempotencyKey)
 	if err != nil {
 		return domain.Order{}, false, err
 	}
 	if !replayed {
-		s.invalidate(ctx, uuid.UUID(productID))
+		s.invalidate(ctx, uuid.UUID(req.ProductID))
 	}
 	return order, replayed, nil
 }

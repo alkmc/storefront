@@ -60,13 +60,22 @@ func TestService_CreateOrder(t *testing.T) {
 
 	spyStore := new(SpyStore{})
 	spyStore.CreateOrderFn = func(
-		_ context.Context, o domain.Order, _ domain.IdempotencyKey,
+		_ context.Context, o domain.Order, idem domain.IdempotencyKey,
 	) (domain.Order, bool, error) {
+		if idem != "key" {
+			t.Errorf("got key %q, want %q", idem, "key")
+		}
 		return o, false, nil
 	}
 	svc := newTestService(spyStore)
 
-	o, replayed, err := svc.CreateOrder(ctx, userID, domain.ProductID(id), 2, "")
+	o, replayed, err := svc.CreateOrder(ctx,
+		domain.OrderRequest{
+			UserID:         userID,
+			ProductID:      domain.ProductID(id),
+			Quantity:       2,
+			IdempotencyKey: "key",
+		})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -97,12 +106,19 @@ func TestService_WritersOnlyInvalidate(t *testing.T) {
 		},
 		{
 			name: "delete",
-			call: func(s *Service) error { return s.Delete(t.Context(), domain.ProductID(id)) },
+			call: func(s *Service) error {
+				return s.Delete(t.Context(), domain.ProductID(id))
+			},
 		},
 		{
 			name: "create order",
 			call: func(s *Service) error {
-				_, _, err := s.CreateOrder(t.Context(), domain.UserID(uuid.NewV7()), domain.ProductID(id), 1, "")
+				_, _, err := s.CreateOrder(t.Context(),
+					domain.OrderRequest{
+						UserID:    domain.UserID(uuid.NewV7()),
+						ProductID: domain.ProductID(id),
+						Quantity:  1,
+					})
 				return err
 			},
 		},

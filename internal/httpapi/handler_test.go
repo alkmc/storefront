@@ -752,17 +752,15 @@ func TestCreateOrder(t *testing.T) {
 			productID: productID.String(),
 			quantity:  2,
 			setupMock: func() {
-				proc.createOrder = func(
-					_ context.Context, gotUser domain.UserID, pid domain.ProductID, qty int64, _ domain.IdempotencyKey,
-				) (domain.Order, bool, error) {
-					if gotUser != domain.UserID(userID) {
-						t.Errorf("got user %v, want %v", gotUser, userID)
+				proc.createOrder = func(_ context.Context, req domain.OrderRequest) (domain.Order, bool, error) {
+					if req.UserID != domain.UserID(userID) {
+						t.Errorf("got user %v, want %v", req.UserID, userID)
 					}
 					o := domain.Order{
 						ID:        domain.OrderID(orderID),
-						UserID:    gotUser,
-						ProductID: pid,
-						Quantity:  qty,
+						UserID:    req.UserID,
+						ProductID: req.ProductID,
+						Quantity:  req.Quantity,
 						UnitPrice: testMoney(),
 						CreatedAt: createdAt,
 					}
@@ -792,9 +790,7 @@ func TestCreateOrder(t *testing.T) {
 			productID: productID.String(),
 			quantity:  2,
 			setupMock: func() {
-				proc.createOrder = func(
-					_ context.Context, _ domain.UserID, _ domain.ProductID, _ int64, _ domain.IdempotencyKey,
-				) (domain.Order, bool, error) {
+				proc.createOrder = func(context.Context, domain.OrderRequest) (domain.Order, bool, error) {
 					return domain.Order{}, false, domain.ErrNotFound
 				}
 			},
@@ -806,9 +802,7 @@ func TestCreateOrder(t *testing.T) {
 			productID: productID.String(),
 			quantity:  2,
 			setupMock: func() {
-				proc.createOrder = func(
-					_ context.Context, _ domain.UserID, _ domain.ProductID, _ int64, _ domain.IdempotencyKey,
-				) (domain.Order, bool, error) {
+				proc.createOrder = func(context.Context, domain.OrderRequest) (domain.Order, bool, error) {
 					return domain.Order{}, false, domain.ErrInsufficientStock
 				}
 			},
@@ -894,17 +888,15 @@ func TestCreateOrder_Idempotency(t *testing.T) {
 
 	t.Run("replay sets the replayed header", func(t *testing.T) {
 		mux, proc := setupTest(t)
-		proc.createOrder = func(
-			_ context.Context, u domain.UserID, pid domain.ProductID, qty int64, idem domain.IdempotencyKey,
-		) (domain.Order, bool, error) {
-			if idem != domain.IdempotencyKey(idemKey) {
-				t.Errorf("got key %q, want %q", idem, idemKey)
+		proc.createOrder = func(_ context.Context, req domain.OrderRequest) (domain.Order, bool, error) {
+			if req.IdempotencyKey != domain.IdempotencyKey(idemKey) {
+				t.Errorf("got key %q, want %q", req.IdempotencyKey, idemKey)
 			}
 			o := domain.Order{
 				ID:        domain.OrderID(orderID),
-				UserID:    u,
-				ProductID: pid,
-				Quantity:  qty,
+				UserID:    req.UserID,
+				ProductID: req.ProductID,
+				Quantity:  req.Quantity,
 				UnitPrice: testMoney(),
 			}
 			return o, true, nil
@@ -920,9 +912,7 @@ func TestCreateOrder_Idempotency(t *testing.T) {
 
 	t.Run("mismatch is 422", func(t *testing.T) {
 		mux, proc := setupTest(t)
-		proc.createOrder = func(
-			context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-		) (domain.Order, bool, error) {
+		proc.createOrder = func(context.Context, domain.OrderRequest) (domain.Order, bool, error) {
 			return domain.Order{}, false, domain.ErrIdempotencyMismatch
 		}
 		rec := send(t, mux, idemKey)

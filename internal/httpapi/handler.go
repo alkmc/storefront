@@ -20,9 +20,7 @@ type (
 		FindAll(context.Context, domain.Cursor, int) (domain.ProductPage, error)
 		Update(context.Context, domain.Product) (domain.Product, error)
 		Delete(context.Context, domain.ProductID) error
-		CreateOrder(
-			context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-		) (domain.Order, bool, error)
+		CreateOrder(context.Context, domain.OrderRequest) (domain.Order, bool, error)
 		FindOrder(context.Context, domain.UserID, domain.OrderID) (domain.Order, error)
 		FindOrders(context.Context, domain.UserID, domain.Cursor, int) (domain.OrderPage, error)
 	}
@@ -222,23 +220,16 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	order, replayed, err := h.processor.CreateOrder(
-		r.Context(), userID, domain.ProductID(productID), in.Quantity, idem,
+	order, replayed, err := h.processor.CreateOrder(r.Context(),
+		domain.OrderRequest{
+			UserID:         userID,
+			ProductID:      domain.ProductID(productID),
+			Quantity:       in.Quantity,
+			IdempotencyKey: idem,
+		},
 	)
 	if err != nil {
-		switch {
-		case errors.Is(err, domain.ErrNotFound):
-			respondError(w, http.StatusNotFound, "product not found")
-		case errors.Is(err, domain.ErrInsufficientStock):
-			respondError(w, http.StatusConflict, "insufficient stock")
-		case errors.Is(err, domain.ErrIdempotencyMismatch):
-			respondError(w, http.StatusUnprocessableEntity, msgIdempotencyMismatch)
-		default:
-			h.respondServerError(
-				w, err, "failed to create order",
-				slog.Any("error", err), slog.String("product_id", productID.String()),
-			)
-		}
+		h.respondOrderError(w, err, productID)
 		return
 	}
 	w.Header().Set("Location", "/v1/orders/"+order.ID.String())
@@ -246,49 +237,6 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(headerIdempotencyReplayed, "true")
 	}
 	respond(w, http.StatusCreated, toOrderResponse(order))
-}
-
-// respondServerError maps outages, timeouts and client disconnects to their status and logs them.
-func (h *Handler) respondServerError(w http.ResponseWriter, err error, logMsg string, attrs ...any) {
-	switch {
-	case errors.Is(err, domain.ErrUnavailable):
-		h.logger.Warn(logMsg, attrs...)
-		respondError(w, http.StatusServiceUnavailable, msgUnavailable)
-	case errors.Is(err, context.DeadlineExceeded):
-		h.logger.Warn(logMsg, attrs...)
-		respondError(w, http.StatusServiceUnavailable, msgTimedOut)
-	case errors.Is(err, context.Canceled):
-		h.logger.Debug(logMsg, attrs...)
-		respondError(w, statusClientClosedRequest, msgCanceled)
-	default:
-		h.internalError(w, logMsg, attrs...)
-	}
-}
-
-// respondDecodeError answers a decoder error, logging client stalls and disconnects at debug level.
-func (h *Handler) respondDecodeError(w http.ResponseWriter, err error) {
-	if errors.Is(err, errBodyTimeout) || errors.Is(err, errBodyAborted) {
-		h.logger.Debug("decode body failed", slog.Any("error", err))
-	} else {
-		h.logger.Warn("decode body failed", slog.Any("error", err))
-	}
-	msg, status := mapDecodeError(err)
-	respondError(w, status, msg)
-}
-
-// internalError logs the failure with attrs and replies with a generic 500.
-func (h *Handler) internalError(w http.ResponseWriter, msg string, attrs ...any) {
-	h.logger.Error(msg, attrs...)
-	respondError(w, http.StatusInternalServerError, msgInternalError)
-}
-
-// callerID reads the authenticated user, its absence on a protected route is a mux wiring bug.
-func (h *Handler) callerID(w http.ResponseWriter, r *http.Request) (domain.UserID, bool) {
-	userID, ok := auth.UserID(r.Context())
-	if !ok {
-		h.internalError(w, "user id missing on protected route")
-	}
-	return domain.UserID(userID), ok
 }
 
 func (h *Handler) GetOrder(w http.ResponseWriter, r *http.Request) {
@@ -341,6 +289,66 @@ func (h *Handler) ListOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, toOrdersPage(page))
+}
+
+// respondOrderError maps a failed order creation to its HTTP status and logs unexpected errors.
+func (h *Handler) respondOrderError(w http.ResponseWriter, err error, productID uuid.UUID) {
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		respondError(w, http.StatusNotFound, "product not found")
+	case errors.Is(err, domain.ErrInsufficientStock):
+		respondError(w, http.StatusConflict, "insufficient stock")
+	case errors.Is(err, domain.ErrIdempotencyMismatch):
+		respondError(w, http.StatusUnprocessableEntity, msgIdempotencyMismatch)
+	default:
+		h.respondServerError(
+			w, err, "failed to create order",
+			slog.Any("error", err), slog.String("product_id", productID.String()),
+		)
+	}
+}
+
+// respondServerError maps outages, timeouts and client disconnects to their status and logs them.
+func (h *Handler) respondServerError(w http.ResponseWriter, err error, logMsg string, attrs ...any) {
+	switch {
+	case errors.Is(err, domain.ErrUnavailable):
+		h.logger.Warn(logMsg, attrs...)
+		respondError(w, http.StatusServiceUnavailable, msgUnavailable)
+	case errors.Is(err, context.DeadlineExceeded):
+		h.logger.Warn(logMsg, attrs...)
+		respondError(w, http.StatusServiceUnavailable, msgTimedOut)
+	case errors.Is(err, context.Canceled):
+		h.logger.Debug(logMsg, attrs...)
+		respondError(w, statusClientClosedRequest, msgCanceled)
+	default:
+		h.internalError(w, logMsg, attrs...)
+	}
+}
+
+// respondDecodeError answers a decoder error, logging client stalls and disconnects at debug level.
+func (h *Handler) respondDecodeError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errBodyTimeout) || errors.Is(err, errBodyAborted) {
+		h.logger.Debug("decode body failed", slog.Any("error", err))
+	} else {
+		h.logger.Warn("decode body failed", slog.Any("error", err))
+	}
+	msg, status := mapDecodeError(err)
+	respondError(w, status, msg)
+}
+
+// internalError logs the failure with attrs and replies with a generic 500.
+func (h *Handler) internalError(w http.ResponseWriter, msg string, attrs ...any) {
+	h.logger.Error(msg, attrs...)
+	respondError(w, http.StatusInternalServerError, msgInternalError)
+}
+
+// callerID reads the authenticated user, its absence on a protected route is a mux wiring bug.
+func (h *Handler) callerID(w http.ResponseWriter, r *http.Request) (domain.UserID, bool) {
+	userID, ok := auth.UserID(r.Context())
+	if !ok {
+		h.internalError(w, "user id missing on protected route")
+	}
+	return domain.UserID(userID), ok
 }
 
 // idempotencyFromHeader rejects a repeated header, since a proxy may join the values into a new key.

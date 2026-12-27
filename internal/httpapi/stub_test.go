@@ -23,8 +23,7 @@ type stubProcessor struct {
 	findAll     func(context.Context, domain.Cursor, int) (domain.ProductPage, error)
 	update      func(context.Context, domain.Product) (domain.Product, error)
 	delete      func(context.Context, domain.ProductID) error
-	createOrder func(context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-	) (domain.Order, bool, error)
+	createOrder func(context.Context, domain.OrderRequest) (domain.Order, bool, error)
 
 	findOrder  func(context.Context, domain.UserID, domain.OrderID) (domain.Order, error)
 	findOrders func(context.Context, domain.UserID, domain.Cursor, int) (domain.OrderPage, error)
@@ -39,8 +38,7 @@ func (s *stubProcessor) failWith(err error) {
 	}
 	s.update = func(context.Context, domain.Product) (domain.Product, error) { return domain.Product{}, err }
 	s.delete = func(context.Context, domain.ProductID) error { return err }
-	s.createOrder = func(context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-	) (domain.Order, bool, error) {
+	s.createOrder = func(context.Context, domain.OrderRequest) (domain.Order, bool, error) {
 		return domain.Order{}, false, err
 	}
 	s.findOrder = func(context.Context, domain.UserID, domain.OrderID) (domain.Order, error) {
@@ -51,42 +49,52 @@ func (s *stubProcessor) failWith(err error) {
 	}
 }
 
-func (s *stubProcessor) Create(ctx context.Context, p domain.Product) (domain.Product, error) {
+func (s *stubProcessor) Create(
+	ctx context.Context, p domain.Product,
+) (domain.Product, error) {
 	return s.create(ctx, p)
 }
 
-func (s *stubProcessor) FindByID(ctx context.Context, id domain.ProductID) (domain.Product, error) {
+func (s *stubProcessor) FindByID(
+	ctx context.Context, id domain.ProductID,
+) (domain.Product, error) {
 	if s.findByID == nil {
 		return domain.Product{}, domain.ErrNotFound
 	}
 	return s.findByID(ctx, id)
 }
 
-func (s *stubProcessor) FindAll(ctx context.Context, cursor domain.Cursor, limit int,
+func (s *stubProcessor) FindAll(
+	ctx context.Context, cursor domain.Cursor, limit int,
 ) (domain.ProductPage, error) {
 	return s.findAll(ctx, cursor, limit)
 }
 
-func (s *stubProcessor) Update(ctx context.Context, p domain.Product) (domain.Product, error) {
+func (s *stubProcessor) Update(
+	ctx context.Context, p domain.Product,
+) (domain.Product, error) {
 	return s.update(ctx, p)
 }
 
-func (s *stubProcessor) Delete(ctx context.Context, id domain.ProductID) error {
+func (s *stubProcessor) Delete(
+	ctx context.Context, id domain.ProductID) error {
 	return s.delete(ctx, id)
 }
 
 func (s *stubProcessor) CreateOrder(
-	ctx context.Context, userID domain.UserID, id domain.ProductID, qty int64, idem domain.IdempotencyKey,
+	ctx context.Context, req domain.OrderRequest,
 ) (domain.Order, bool, error) {
-	return s.createOrder(ctx, userID, id, qty, idem)
+	return s.createOrder(ctx, req)
 }
 
-func (s *stubProcessor) FindOrder(ctx context.Context, userID domain.UserID, orderID domain.OrderID,
+func (s *stubProcessor) FindOrder(
+	ctx context.Context, userID domain.UserID, orderID domain.OrderID,
 ) (domain.Order, error) {
 	return s.findOrder(ctx, userID, orderID)
 }
 
-func (s *stubProcessor) FindOrders(ctx context.Context, userID domain.UserID, cursor domain.Cursor, limit int,
+func (s *stubProcessor) FindOrders(
+	ctx context.Context, userID domain.UserID, cursor domain.Cursor, limit int,
 ) (domain.OrderPage, error) {
 	return s.findOrders(ctx, userID, cursor, limit)
 }

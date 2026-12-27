@@ -24,9 +24,7 @@ type (
 		FindAll(context.Context, domain.Cursor, int) (domain.ProductPage, error)
 		Update(context.Context, domain.Product) (domain.Product, error)
 		Delete(context.Context, domain.ProductID) error
-		CreateOrder(
-			context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-		) (domain.Order, bool, error)
+		CreateOrder(context.Context, domain.OrderRequest) (domain.Order, bool, error)
 		FindOrder(context.Context, domain.UserID, domain.OrderID) (domain.Order, error)
 		FindOrders(context.Context, domain.UserID, domain.Cursor, int) (domain.OrderPage, error)
 	}
@@ -146,7 +144,13 @@ func (h *Handler) CreateOrder(
 		return nil, status.Error(codes.InvalidArgument, "quantity must be between 1 and 10000")
 	}
 
-	order, replayed, err := h.processor.CreateOrder(ctx, userID, domain.ProductID(productID), qty, idem)
+	order, replayed, err := h.processor.CreateOrder(ctx,
+		domain.OrderRequest{
+			UserID:         userID,
+			ProductID:      domain.ProductID(productID),
+			Quantity:       qty,
+			IdempotencyKey: idem,
+		})
 	if err != nil {
 		return nil, h.toStatus(err)
 	}

@@ -10,6 +10,13 @@ type (
 	UserID uuid.UUID
 	// OrderID identifies an order.
 	OrderID uuid.UUID
+	// OrderRequest describes the order a user wants to place.
+	OrderRequest struct {
+		UserID         UserID
+		ProductID      ProductID
+		Quantity       int64
+		IdempotencyKey IdempotencyKey
+	}
 	// Order is a purchase snapshot owned by the buying user.
 	Order struct {
 		ID        OrderID

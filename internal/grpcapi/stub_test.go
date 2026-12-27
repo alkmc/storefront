@@ -12,9 +12,7 @@ type stubProcessor struct {
 	FindAllFn     func(context.Context, domain.Cursor, int) (domain.ProductPage, error)
 	UpdateFn      func(context.Context, domain.Product) (domain.Product, error)
 	DeleteFn      func(context.Context, domain.ProductID) error
-	CreateOrderFn func(
-		context.Context, domain.UserID, domain.ProductID, int64, domain.IdempotencyKey,
-	) (domain.Order, bool, error)
+	CreateOrderFn func(context.Context, domain.OrderRequest) (domain.Order, bool, error)
 
 	FindOrderFn  func(context.Context, domain.UserID, domain.OrderID) (domain.Order, error)
 	FindOrdersFn func(context.Context, domain.UserID, domain.Cursor, int) (domain.OrderPage, error)
@@ -42,10 +40,8 @@ func (s stubProcessor) Delete(ctx context.Context, id domain.ProductID) error {
 	return s.DeleteFn(ctx, id)
 }
 
-func (s stubProcessor) CreateOrder(
-	ctx context.Context, userID domain.UserID, id domain.ProductID, qty int64, idem domain.IdempotencyKey,
-) (domain.Order, bool, error) {
-	return s.CreateOrderFn(ctx, userID, id, qty, idem)
+func (s stubProcessor) CreateOrder(ctx context.Context, req domain.OrderRequest) (domain.Order, bool, error) {
+	return s.CreateOrderFn(ctx, req)
 }
 
 func (s stubProcessor) FindOrder(ctx context.Context, userID domain.UserID, orderID domain.OrderID,
