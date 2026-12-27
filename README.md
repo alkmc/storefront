@@ -44,6 +44,7 @@ curl localhost:8080/v1/products
 ```
 
 Get a token with `make token` to place orders, or with `make admin-token` to manage products.
+Tokens last an hour. To renew one for the same user, run `make token SUB=<user id>`.
 There are sample requests in [`api/api.rest`](api/api.rest).
 
 ## How events flow
