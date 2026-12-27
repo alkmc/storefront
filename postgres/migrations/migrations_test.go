@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/alkmc/storefront/internal/pg/pgtest"
-	"github.com/alkmc/storefront/migrations"
+	"github.com/alkmc/storefront/postgres/migrations"
 )
 
 // versionTableMissing selects true while goose's version table does not exist.

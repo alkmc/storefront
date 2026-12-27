@@ -6,7 +6,7 @@ package pgtest
 import (
 	"testing"
 
-	"github.com/alkmc/storefront/migrations"
+	"github.com/alkmc/storefront/postgres/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"

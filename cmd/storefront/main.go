@@ -19,7 +19,7 @@ import (
 	"github.com/alkmc/storefront/internal/pg"
 	"github.com/alkmc/storefront/internal/service"
 	"github.com/alkmc/storefront/internal/store"
-	"github.com/alkmc/storefront/migrations"
+	"github.com/alkmc/storefront/postgres/migrations"
 	"github.com/valkey-io/valkey-go"
 	"golang.org/x/sync/errgroup"
 )

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/alkmc/storefront/internal/config"
-	"github.com/alkmc/storefront/migrations"
+	"github.com/alkmc/storefront/postgres/migrations"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"

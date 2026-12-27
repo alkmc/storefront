@@ -15,7 +15,7 @@ import (
 	"github.com/alkmc/storefront/internal/httpapi"
 	"github.com/alkmc/storefront/internal/inventory"
 	"github.com/alkmc/storefront/internal/pg"
-	"github.com/alkmc/storefront/migrations"
+	"github.com/alkmc/storefront/postgres/migrations"
 	"golang.org/x/sync/errgroup"
 )
 
