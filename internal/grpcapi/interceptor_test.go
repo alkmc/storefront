@@ -12,7 +12,6 @@ import (
 	catalogv1 "github.com/alkmc/storefront/api/gen/catalog/v1"
 	orderv1 "github.com/alkmc/storefront/api/gen/order/v1"
 	"github.com/alkmc/storefront/internal/auth"
-	"github.com/alkmc/storefront/internal/auth/authtest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -41,7 +40,7 @@ func TestLoggingRecordsMethodAndCode(t *testing.T) {
 
 func TestRequireAuth(t *testing.T) {
 	sub := uuid.NewV7()
-	valid := "Bearer " + authtest.Token(testJWTSecret, sub, time.Now().Add(time.Hour))
+	valid := "Bearer " + newToken(t, sub, time.Now().Add(time.Hour))
 
 	tests := []struct {
 		name     string

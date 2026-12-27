@@ -12,7 +12,6 @@ import (
 	"uuid"
 
 	"github.com/alkmc/storefront/internal/auth"
-	"github.com/alkmc/storefront/internal/auth/authtest"
 )
 
 func okHandler() http.Handler {
@@ -125,7 +124,7 @@ func TestCSRF(t *testing.T) {
 
 func TestAuth(t *testing.T) {
 	sub := uuid.NewV7()
-	valid := authtest.Token(testJWTSecret, sub, time.Now().Add(time.Hour))
+	valid := newToken(t, sub, time.Now().Add(time.Hour))
 
 	tests := []struct {
 		name       string
@@ -149,7 +148,7 @@ func TestAuth(t *testing.T) {
 		},
 		{
 			name:       "expired token",
-			header:     "Bearer " + authtest.Token(testJWTSecret, sub, time.Now().Add(-time.Minute)),
+			header:     "Bearer " + newToken(t, sub, time.Now().Add(-time.Minute)),
 			wantStatus: http.StatusUnauthorized,
 		},
 		{

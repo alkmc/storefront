@@ -1,4 +1,4 @@
-// Package auth verifies bearer tokens and carries the caller identity in context.
+// Package auth signs and verifies bearer tokens and carries the caller identity in context.
 package auth
 
 import (
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"uuid"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -13,6 +14,12 @@ import (
 
 // ErrInvalidToken covers every verification failure and maps to a bare 401.
 var ErrInvalidToken = errors.New("invalid token")
+
+// NewToken returns a compact HS256 JWT for sub expiring at exp.
+func NewToken(secret string, sub uuid.UUID, exp time.Time) (string, error) {
+	c := jwt.RegisteredClaims{Subject: sub.String(), ExpiresAt: jwt.NewNumericDate(exp)}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte(secret))
+}
 
 // Verifier checks HS256 JWTs signed with a shared secret.
 type Verifier struct {

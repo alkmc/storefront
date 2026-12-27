@@ -19,7 +19,6 @@ import (
 	"uuid"
 
 	"github.com/alkmc/storefront/internal/auth"
-	"github.com/alkmc/storefront/internal/auth/authtest"
 	"github.com/alkmc/storefront/internal/domain"
 )
 
@@ -1179,9 +1178,18 @@ func newAuthorizedRequest(t *testing.T, method, url string, body io.Reader) *htt
 	return req
 }
 
+func newToken(t *testing.T, sub uuid.UUID, exp time.Time) string {
+	t.Helper()
+	token, err := auth.NewToken(testJWTSecret, sub, exp)
+	if err != nil {
+		t.Fatalf("new token: %v", err)
+	}
+	return token
+}
+
 func bearer(t *testing.T, sub uuid.UUID) string {
 	t.Helper()
-	return "Bearer " + authtest.Token(testJWTSecret, sub, time.Now().Add(time.Hour))
+	return "Bearer " + newToken(t, sub, time.Now().Add(time.Hour))
 }
 
 func testMoney() domain.Money {

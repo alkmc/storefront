@@ -13,7 +13,6 @@ import (
 	catalogv1 "github.com/alkmc/storefront/api/gen/catalog/v1"
 	orderv1 "github.com/alkmc/storefront/api/gen/order/v1"
 	"github.com/alkmc/storefront/internal/auth"
-	"github.com/alkmc/storefront/internal/auth/authtest"
 	"github.com/alkmc/storefront/internal/domain"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -374,7 +373,7 @@ func TestHandler_CreateOrder_Idempotency(t *testing.T) {
 		}
 	})
 
-	token := authtest.Token(testJWTSecret, sub, time.Now().Add(time.Hour))
+	token := newToken(t, sub, time.Now().Add(time.Hour))
 	overLong := strings.Repeat("k", domain.MaxIdempotencyKeyLen+1)
 	rejected := []struct {
 		name string
@@ -545,9 +544,18 @@ func newTestConn(t *testing.T, p processor) (*grpc.ClientConn, *grpc.Server) {
 	return conn, srv
 }
 
+func newToken(t *testing.T, sub uuid.UUID, exp time.Time) string {
+	t.Helper()
+	token, err := auth.NewToken(testJWTSecret, sub, exp)
+	if err != nil {
+		t.Fatalf("new token: %v", err)
+	}
+	return token
+}
+
 // authCtx carries a valid bearer token in the outgoing metadata.
 func authCtx(t *testing.T, sub uuid.UUID) context.Context {
 	t.Helper()
-	token := authtest.Token(testJWTSecret, sub, time.Now().Add(time.Hour))
+	token := newToken(t, sub, time.Now().Add(time.Hour))
 	return metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+token)
 }

@@ -8,13 +8,12 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/alkmc/storefront/internal/auth/authtest"
 	"github.com/golang-jwt/jwt/v5"
 )
 
 const testSecret = "test-secret"
 
-// sign builds an adversarial token with the library instead of the production signer.
+// sign bypasses NewToken to build tokens it never would.
 func sign(t *testing.T, method jwt.SigningMethod, key any, claims jwt.MapClaims) string {
 	t.Helper()
 	token, err := jwt.NewWithClaims(method, claims).SignedString(key)
@@ -24,9 +23,26 @@ func sign(t *testing.T, method jwt.SigningMethod, key any, claims jwt.MapClaims)
 	return token
 }
 
+func TestNewToken(t *testing.T) {
+	sub := uuid.NewV7()
+	token, err := NewToken(testSecret, sub, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("new token: %v", err)
+	}
+
+	got, err := NewVerifier(testSecret).Verify(token)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if got != sub {
+		t.Errorf("got %v, want %v", got, sub)
+	}
+}
+
 func TestVerifier_Verify(t *testing.T) {
 	sub := uuid.NewV7()
 	future := time.Now().Add(time.Hour).Unix()
+	past := time.Now().Add(-time.Minute).Unix()
 	hmacKey := []byte(testSecret)
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -39,8 +55,9 @@ func TestVerifier_Verify(t *testing.T) {
 		wantErr bool
 	}{
 		{
-			name:  "valid",
-			token: authtest.Token(testSecret, sub, time.Now().Add(time.Hour)),
+			name: "valid",
+			token: sign(t, jwt.SigningMethodHS256, hmacKey,
+				jwt.MapClaims{"sub": sub.String(), "exp": future}),
 		},
 		{
 			name: "unknown claims ignored",
@@ -48,13 +65,15 @@ func TestVerifier_Verify(t *testing.T) {
 				jwt.MapClaims{"sub": sub.String(), "exp": future, "iss": "other"}),
 		},
 		{
-			name:    "expired",
-			token:   authtest.Token(testSecret, sub, time.Now().Add(-time.Minute)),
+			name: "expired",
+			token: sign(t, jwt.SigningMethodHS256, hmacKey,
+				jwt.MapClaims{"sub": sub.String(), "exp": past}),
 			wantErr: true,
 		},
 		{
-			name:    "wrong secret",
-			token:   authtest.Token("other-secret", sub, time.Now().Add(time.Hour)),
+			name: "wrong secret",
+			token: sign(t, jwt.SigningMethodHS256, []byte("other-secret"),
+				jwt.MapClaims{"sub": sub.String(), "exp": future}),
 			wantErr: true,
 		},
 		{

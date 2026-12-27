@@ -8,7 +8,7 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/alkmc/storefront/internal/auth/authtest"
+	"github.com/alkmc/storefront/internal/auth"
 	"github.com/alkmc/storefront/internal/config"
 )
 
@@ -27,7 +27,11 @@ func main() {
 		fail("sub: " + err.Error())
 	}
 
-	_, _ = fmt.Fprintln(os.Stdout, authtest.Token(cfg.JWTSecret.Reveal(), id, time.Now().Add(*ttl)))
+	token, err := auth.NewToken(cfg.JWTSecret.Reveal(), id, time.Now().Add(*ttl))
+	if err != nil {
+		fail("sign token: " + err.Error())
+	}
+	_, _ = fmt.Fprintln(os.Stdout, token)
 }
 
 func subID(sub string) (uuid.UUID, error) {
