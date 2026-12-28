@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: event-consumer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: event-consumer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: event-consumer
+        app.kubernetes.io/part-of: storefront
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: event-consumer
+          image: event-consumer:dev
+          envFrom:
+            - configMapRef:
+                name: storefront
+          env:
+            - name: PG_USER
+              value: event_consumer
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: storefront
+                  key: PG_EVENT_CONSUMER_PASSWORD
+            - name: GOMEMLIMIT
+              value: 50MiB
+          ports:
+            - name: internal
+              containerPort: 8081
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: internal
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: internal
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 16Mi
+            limits:
+              cpu: "2"
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

@@ -23,7 +23,7 @@ import (
 const shareGroup = "storefront.inventory"
 
 const (
-	// internalAddr matches the probe port in k8s/event-consumer.yaml.
+	// internalAddr matches the probe port in k8s/event-consumer/deployment.yaml.
 	internalAddr = ":8081"
 	// probeTimeout bounds reading a probe request and closing the server.
 	probeTimeout = 2 * time.Second

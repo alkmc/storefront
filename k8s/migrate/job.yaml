@@ -1,0 +1,47 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: storefront
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: migrate:dev
+          args: ["up"]
+          envFrom:
+            - configMapRef:
+                name: storefront
+          env:
+            - name: PG_USER
+              value: migrator
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: storefront
+                  key: PG_MIGRATOR_PASSWORD
+            - name: GOMAXPROCS
+              value: "1"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: "1"
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

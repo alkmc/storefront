@@ -18,6 +18,7 @@
 .vscode
 
 *.md
+!k8s/README.md
 
 # Local environment files
 .env

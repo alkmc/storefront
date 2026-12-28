@@ -15,5 +15,6 @@ LICENSE
 **/.DS_Store
 env
 compose.yaml
+k8s
 Dockerfile*
 .dockerignore

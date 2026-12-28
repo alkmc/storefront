@@ -1,0 +1,10 @@
+checks:
+  exclude:
+    # Whether replicas can be spread across nodes depends on the cluster.
+    - no-anti-affinity
+customChecks:
+  - name: schema
+    template: kubeconform
+    params:
+      kubernetesVersion: 1.37.0
+      strict: true

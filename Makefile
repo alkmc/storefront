@@ -1,4 +1,4 @@
-.PHONY: build test integration fmt fix lint deadcode vuln proto sqlc sqlc-diff up down migrate-up migrate-down migrate-status token admin-token lag
+.PHONY: build test integration fmt fix lint deadcode vuln proto sqlc sqlc-diff up down migrate-up migrate-down migrate-status token admin-token lag k8s-lint
 
 export COMPOSE_ENV_FILES := env/.env
 
@@ -18,7 +18,7 @@ fix:
 	go fix -tags integration ./... && golangci-lint run --fix
 
 lint:
-	golangci-lint run && buf lint api && $(MAKE) sqlc-diff
+	golangci-lint run && buf lint api && $(MAKE) sqlc-diff k8s-lint
 
 deadcode:
 	go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test -tags integration ./...
@@ -60,3 +60,10 @@ admin-token:
 
 lag:
 	kaf -b localhost:29092 group describe storefront.inventory
+
+k8s-lint:
+	kubectl kustomize k8s/base > /dev/null
+	kubectl kustomize k8s/migrate > /dev/null
+	kubectl kustomize k8s/storefront > /dev/null
+	kubectl kustomize k8s/event-consumer > /dev/null
+	kube-linter lint --config k8s/.kube-linter.yaml k8s
