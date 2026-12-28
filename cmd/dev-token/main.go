@@ -1,4 +1,4 @@
-// Command token prints a signed dev bearer token for api.rest and manual calls.
+// Command dev-token prints a signed dev bearer token for api.rest and manual calls.
 package main
 
 import (

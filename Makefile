@@ -53,10 +53,10 @@ migrate-status:
 	docker compose run --build --rm migrate status
 
 token:
-	@set -a && . ./env/.env && go run ./cmd/token -sub "$(SUB)"
+	@set -a && . ./env/.env && go run ./cmd/dev-token -sub "$(SUB)"
 
 admin-token:
-	@set -a && . ./env/.env && go run ./cmd/token -admin
+	@set -a && . ./env/.env && go run ./cmd/dev-token -admin
 
 lag:
 	kaf -b localhost:29092 group describe storefront.inventory
