@@ -3,7 +3,7 @@
 Kustomize manifests for the three binaries in this repo:
 
 * `migrate` - a Job that applies the database migrations
-* `storefront` - the REST and gRPC API
+* `api-server` - the REST and gRPC API
 * `event-consumer` - builds the stock and sales view from Kafka events
 
 `base` holds the config and network policy that all three share.
@@ -20,7 +20,7 @@ Build the images from the repo root and load them into your cluster:
 
 ```bash
 docker build --build-arg BINARY=migrate -t migrate:dev .
-docker build --build-arg BINARY=storefront -t storefront:dev .
+docker build --build-arg BINARY=api-server -t api-server:dev .
 docker build --build-arg BINARY=event-consumer -t event-consumer:dev .
 ```
 
@@ -30,9 +30,9 @@ To pull them from a registry, override the name and tag with Kustomize `images`.
 Each binary has its own PostgreSQL account.  
 Before the first deploy, create the accounts: connect to the `storefront` database as a superuser
 and run [`postgres/roles.sql`](../postgres/roles.sql) with `psql -v ON_ERROR_STOP=1`.  
-It reads `PG_MIGRATOR_PASSWORD`, `PG_STOREFRONT_PASSWORD` and `PG_EVENT_CONSUMER_PASSWORD` from the environment.
+It reads `PG_MIGRATOR_PASSWORD`, `PG_API_SERVER_PASSWORD` and `PG_EVENT_CONSUMER_PASSWORD` from the environment.
 
-Put `PG_MIGRATOR_PASSWORD`, `PG_STOREFRONT_PASSWORD`, `PG_EVENT_CONSUMER_PASSWORD`, `VALKEY_PASSWORD` and
+Put `PG_MIGRATOR_PASSWORD`, `PG_API_SERVER_PASSWORD`, `PG_EVENT_CONSUMER_PASSWORD`, `VALKEY_PASSWORD` and
 `AUTH_JWT_SECRET` (at least 32 characters) in a `secrets.env` file outside the repo, then create the Secret in your
 current namespace:
 
@@ -58,14 +58,14 @@ kubectl logs job/migrate
 If they failed, stop here. The Job and its logs are kept for a day. Otherwise deploy the apps:
 
 ```bash
-kubectl apply -k k8s/storefront
+kubectl apply -k k8s/api-server
 kubectl apply -k k8s/event-consumer
-kubectl port-forward service/storefront 8080:8080
+kubectl port-forward service/api-server 8080:8080
 ```
 
 ## Good to know
 
 * After changing the config, apply `k8s/base` again and run
-  `kubectl rollout restart deployment storefront event-consumer` to pick it up.
-* The `storefront` readiness probe doesn't check PostgreSQL, so pods that are already running keep receiving
+  `kubectl rollout restart deployment api-server event-consumer` to pick it up.
+* The `api-server` readiness probe doesn't check PostgreSQL, so pods that are already running keep receiving
   traffic while the database is down and cached products still load.

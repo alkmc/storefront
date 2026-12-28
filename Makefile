@@ -64,6 +64,6 @@ lag:
 k8s-lint:
 	kubectl kustomize k8s/base > /dev/null
 	kubectl kustomize k8s/migrate > /dev/null
-	kubectl kustomize k8s/storefront > /dev/null
+	kubectl kustomize k8s/api-server > /dev/null
 	kubectl kustomize k8s/event-consumer > /dev/null
 	kube-linter lint --config k8s/.kube-linter.yaml k8s

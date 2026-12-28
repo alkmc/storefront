@@ -2,8 +2,8 @@
 \getenv migrator_password PG_MIGRATOR_PASSWORD
 CREATE ROLE migrator LOGIN PASSWORD :'migrator_password';
 
-\getenv storefront_password PG_STOREFRONT_PASSWORD
-CREATE ROLE storefront LOGIN PASSWORD :'storefront_password';
+\getenv api_server_password PG_API_SERVER_PASSWORD
+CREATE ROLE api_server LOGIN PASSWORD :'api_server_password';
 
 \getenv event_consumer_password PG_EVENT_CONSUMER_PASSWORD
 CREATE ROLE event_consumer LOGIN PASSWORD :'event_consumer_password';

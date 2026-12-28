@@ -10,7 +10,7 @@ CREATE TABLE orders (
 );
 CREATE INDEX orders_user_id_id_idx ON orders (user_id, id);
 
-GRANT SELECT, INSERT ON orders TO storefront;
+GRANT SELECT, INSERT ON orders TO api_server;
 
 -- +goose Down
 DROP TABLE IF EXISTS orders;

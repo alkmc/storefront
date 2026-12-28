@@ -1,6 +1,6 @@
 -- +goose Up
 -- Kept on Down, so services can still report an outdated schema.
-GRANT SELECT ON goose_db_version TO storefront, event_consumer;
+GRANT SELECT ON goose_db_version TO api_server, event_consumer;
 
 CREATE TABLE products (
     id UUID PRIMARY KEY,
@@ -12,7 +12,7 @@ CREATE TABLE products (
     currency VARCHAR(3) NOT NULL CHECK (currency IN ('PLN', 'EUR', 'USD', 'GBP', 'CHF'))
 );
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON products TO storefront;
+GRANT SELECT, INSERT, UPDATE, DELETE ON products TO api_server;
 
 -- +goose Down
 DROP TABLE IF EXISTS products;

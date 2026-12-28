@@ -28,7 +28,7 @@ const (
 // Roles created by postgres/roles.sql.
 const (
 	Migrator      = "migrator"
-	Storefront    = "storefront"
+	APIServer     = "api_server"
 	EventConsumer = "event_consumer"
 )
 
@@ -69,7 +69,7 @@ func run(t *testing.T) string {
 		}),
 		testcontainers.WithEnv(map[string]string{
 			"PG_MIGRATOR_PASSWORD":       dbPassword,
-			"PG_STOREFRONT_PASSWORD":     dbPassword,
+			"PG_API_SERVER_PASSWORD":     dbPassword,
 			"PG_EVENT_CONSUMER_PASSWORD": dbPassword,
 		}),
 		tcpostgres.BasicWaitStrategies(),

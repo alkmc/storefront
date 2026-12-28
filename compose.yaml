@@ -25,7 +25,7 @@ services:
       POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?}
       POSTGRES_DB: ${PG_DB:?}
       PG_MIGRATOR_PASSWORD: ${PG_MIGRATOR_PASSWORD:?}
-      PG_STOREFRONT_PASSWORD: ${PG_STOREFRONT_PASSWORD:?}
+      PG_API_SERVER_PASSWORD: ${PG_API_SERVER_PASSWORD:?}
       PG_EVENT_CONSUMER_PASSWORD: ${PG_EVENT_CONSUMER_PASSWORD:?}
     volumes:
       - pgdata:/var/lib/postgresql
@@ -95,12 +95,12 @@ services:
       postgres:
         condition: service_healthy
 
-  storefront:
+  api-server:
     build:
       context: .
       args:
-        BINARY: storefront
-    env_file: env/storefront.env
+        BINARY: api-server
+    env_file: env/api-server.env
     ports:
       - "${HTTP_PORT}:${HTTP_PORT}"
       - "${GRPC_PORT}:${GRPC_PORT}"

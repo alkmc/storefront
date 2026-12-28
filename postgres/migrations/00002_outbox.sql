@@ -20,8 +20,8 @@ CREATE TABLE outbox_dead (
     last_error TEXT NOT NULL
 );
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON outbox TO storefront;
-GRANT INSERT ON outbox_dead TO storefront;
+GRANT SELECT, INSERT, UPDATE, DELETE ON outbox TO api_server;
+GRANT INSERT ON outbox_dead TO api_server;
 
 -- +goose Down
 DROP TABLE IF EXISTS outbox_dead;

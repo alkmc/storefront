@@ -216,10 +216,10 @@ func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
 	}
 }
 
-// newTestStore logs in as storefront, the account the relay runs under.
+// newTestStore logs in as api_server, the account the relay runs under.
 func newTestStore(t *testing.T, cfg Config) *pgStore {
 	t.Helper()
-	return newStore(pgtest.MigratedPool(t, pgtest.Storefront), cfg, noLog)
+	return newStore(pgtest.MigratedPool(t, pgtest.APIServer), cfg, noLog)
 }
 
 // outboxState returns all outbox rows in id order.

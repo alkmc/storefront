@@ -39,7 +39,7 @@ func TestVerify_EmptyDatabase(t *testing.T) {
 
 // TestVerify_MigratedDatabase covers both services, which check the schema at startup.
 func TestVerify_MigratedDatabase(t *testing.T) {
-	for _, role := range []string{pgtest.Storefront, pgtest.EventConsumer} {
+	for _, role := range []string{pgtest.APIServer, pgtest.EventConsumer} {
 		t.Run(role, func(t *testing.T) {
 			pool := pgtest.MigratedPool(t, role)
 
@@ -54,12 +54,12 @@ func TestVerify_MigratedDatabase(t *testing.T) {
 func TestGrants(t *testing.T) {
 	pool := pgtest.MigratedPool(t, pgtest.Migrator)
 	want := map[string]string{
-		"storefront public.products":                "DELETE, INSERT, SELECT, UPDATE",
-		"storefront public.orders":                  "INSERT, SELECT",
-		"storefront public.idempotency_keys":        "DELETE, INSERT, SELECT, UPDATE",
-		"storefront public.outbox":                  "DELETE, INSERT, SELECT, UPDATE",
-		"storefront public.outbox_dead":             "INSERT",
-		"storefront public.goose_db_version":        "SELECT",
+		"api_server public.products":                "DELETE, INSERT, SELECT, UPDATE",
+		"api_server public.orders":                  "INSERT, SELECT",
+		"api_server public.idempotency_keys":        "DELETE, INSERT, SELECT, UPDATE",
+		"api_server public.outbox":                  "DELETE, INSERT, SELECT, UPDATE",
+		"api_server public.outbox_dead":             "INSERT",
+		"api_server public.goose_db_version":        "SELECT",
 		"event_consumer inventory.products":         "INSERT, SELECT, UPDATE",
 		"event_consumer inventory.processed_events": "INSERT, SELECT",
 		"event_consumer public.goose_db_version":    "SELECT",

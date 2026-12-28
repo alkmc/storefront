@@ -9,7 +9,7 @@ CREATE TABLE idempotency_keys (
 );
 CREATE INDEX idempotency_keys_expires_at_idx ON idempotency_keys (expires_at);
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON idempotency_keys TO storefront;
+GRANT SELECT, INSERT, UPDATE, DELETE ON idempotency_keys TO api_server;
 
 -- +goose Down
 DROP TABLE IF EXISTS idempotency_keys;
