@@ -56,7 +56,7 @@ token:
 	@set -a && . ./env/.env && go run ./cmd/dev-token -sub "$(SUB)"
 
 admin-token:
-	@set -a && . ./env/.env && go run ./cmd/dev-token -admin
+	@set -a && . ./env/.env && go run ./cmd/dev-token -admin -sub "$(SUB)"
 
 lag:
 	kaf -b localhost:29092 group describe storefront.inventory
