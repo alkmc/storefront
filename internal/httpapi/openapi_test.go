@@ -114,6 +114,8 @@ func TestSpec_BodiesMatchHandler(t *testing.T) {
 				`{"name":"` + tooLongName + `","price":{"minorAmount":1,"currency":"PLN"}}`,
 				`{"name":"a","price":{"minorAmount":1,"currency":"PLN"},"stock":0}`,
 				`{"name":"a","price":{"minorAmount":1,"currency":"PLN"},"stock":-1}`,
+				`{"name":"a","price":{"minorAmount":1,"currency":"PLN"},"stock":1000000000}`,
+				`{"name":"a","price":{"minorAmount":1,"currency":"PLN"},"stock":1000000001}`,
 				`{"name":"a"}`,
 				`{"name":"a","price":{"currency":"PLN"}}`,
 				`{"name":"a","price":{"minorAmount":0,"currency":"PLN"}}`,

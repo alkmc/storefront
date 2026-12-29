@@ -28,6 +28,15 @@ func TestProduct_Validate(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "stock at the limit",
+			product: Product{Name: "a", Price: price, Stock: maxInitialStock},
+		},
+		{
+			name:    "stock over the limit",
+			product: Product{Name: "a", Price: price, Stock: maxInitialStock + 1},
+			wantErr: true,
+		},
+		{
 			name:    "NUL in name",
 			product: Product{Name: "a\x00b", Price: price},
 			wantErr: true,
