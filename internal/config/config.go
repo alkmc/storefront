@@ -10,8 +10,8 @@ import (
 	"github.com/caarlos0/env/v11"
 )
 
-// ResponseMargin covers cache invalidation and writing the response after REQUEST_TIMEOUT.
-const ResponseMargin = 3 * time.Second
+// ResponseMargin covers a commit, cache invalidation and writing the response after REQUEST_TIMEOUT.
+const ResponseMargin = 4 * time.Second
 
 type (
 	Config struct {

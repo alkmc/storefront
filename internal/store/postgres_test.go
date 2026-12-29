@@ -3,57 +3,31 @@
 package store
 
 import (
+	"context"
 	"testing"
-	"time"
 	"uuid"
 
 	"github.com/alkmc/storefront/internal/domain"
-	"github.com/alkmc/storefront/internal/pg/pgtest"
+	"github.com/alkmc/storefront/internal/store/db"
+	"github.com/jackc/pgx/v5"
 )
 
-const testIdempotencyTTL = time.Hour
-
-func setupTestContainerDB(t *testing.T) *Postgres {
-	t.Helper()
-	return NewPostgres(pgtest.MigratedPool(t, pgtest.APIServer), testIdempotencyTTL)
-}
-
-func testMoney(amount int64) domain.Money {
-	return domain.Money{MinorAmount: amount, Currency: domain.CurrencyPLN}
-}
-
-func testOrder(userID, productID uuid.UUID, qty int64) domain.Order {
-	return domain.Order{
-		ID:        domain.OrderID(uuid.NewV7()),
-		UserID:    domain.UserID(userID),
-		ProductID: domain.ProductID(productID),
-		Quantity:  qty,
-	}
-}
-
-// freshIdem returns a unique idempotency key so independent orders never collide.
-func freshIdem() domain.IdempotencyKey {
-	return domain.IdempotencyKey(uuid.NewV7().String())
-}
-
-// seedProduct saves a product with the given stock and returns its id.
-func seedProduct(t *testing.T, storage *Postgres, stock int64) uuid.UUID {
-	t.Helper()
+func TestPostgres_CommitIgnoresCancellation(t *testing.T) {
+	storage := setupTestContainerDB(t)
+	ctx, cancel := context.WithCancel(t.Context())
 	id := uuid.NewV7()
-	if _, err := storage.Save(
-		t.Context(), domain.Product{ID: domain.ProductID(id), Name: "Widget", Price: testMoney(1000), Stock: stock},
-	); err != nil {
-		t.Fatalf("seed product: %v", err)
-	}
-	return id
-}
 
-// productStock reloads the product and returns its current stock.
-func productStock(t *testing.T, storage *Postgres, id uuid.UUID) int64 {
-	t.Helper()
-	got, err := storage.FindByID(t.Context(), domain.ProductID(id))
+	err := storage.withTx(ctx, func(_ pgx.Tx, q *db.Queries) error {
+		defer cancel()
+		_, err := q.InsertProduct(ctx, db.InsertProductParams{
+			ID: domain.ProductID(id), Name: "Widget", PriceMinor: 1000, Currency: domain.CurrencyPLN, Stock: 5,
+		})
+		return err
+	})
 	if err != nil {
-		t.Fatalf("reload product: %v", err)
+		t.Fatalf("commit after cancellation: %v", err)
 	}
-	return got.Stock
+	if s := productStock(t, storage, id); s != 5 {
+		t.Errorf("stock %d, want 5", s)
+	}
 }

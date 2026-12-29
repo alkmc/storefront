@@ -26,6 +26,9 @@ const (
 	// SQLSTATEs of a blocked delete.
 	codeRestrictViolation   = "23001"
 	codeForeignKeyViolation = "23503"
+
+	// commitTimeout bounds the commit, which ignores cancellation because Postgres may apply it anyway.
+	commitTimeout = 2 * time.Second
 )
 
 type Postgres struct {
@@ -60,7 +63,9 @@ func (pg *Postgres) withTx(
 	if err := fn(tx, pg.queries.WithTx(tx)); err != nil {
 		return mapDBError(err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
+	defer cancel()
+	if err := tx.Commit(commitCtx); err != nil {
 		return mapDBError(err)
 	}
 	return nil
