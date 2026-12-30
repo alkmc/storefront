@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	"github.com/alkmc/storefront/internal/domain"
+	"github.com/google/go-cmp/cmp"
 )
 
 func TestPostgres_Save(t *testing.T) {
@@ -373,94 +374,66 @@ func TestPostgres_CreateOrder(t *testing.T) {
 	storage := setupTestContainerDB(t)
 	ctx := t.Context()
 
-	tests := []struct {
-		name          string
-		seedStock     int64
-		qty           int64
-		wantErrIs     error
-		wantRemaining int64
-		wantVersion   int64
-	}{
-		{
-			name:          "success decrements stock and bumps version",
-			seedStock:     5,
-			qty:           2,
-			wantRemaining: 3,
-			wantVersion:   2,
-		},
-		{
-			name:      "insufficient stock",
-			seedStock: 1,
-			qty:       2,
-			wantErrIs: domain.ErrInsufficientStock,
-		},
+	productID := seedProduct(t, storage, 5)
+	order := testOrder(uuid.NewV7(), productID, 2)
+
+	got, _, err := storage.CreateOrder(ctx, order, freshIdem())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.CreatedAt.IsZero() {
+		t.Error("order created_at not set")
+	}
+	want := order
+	want.UnitPrice = testMoney(1000)
+	want.CreatedAt = got.CreatedAt
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("order mismatch (-want +got):\n%s", diff)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			id := uuid.NewV7()
-			if _, err := storage.Save(
-				ctx, domain.Product{
-					ID: domain.ProductID(id), Name: "Widget", Price: testMoney(1000), Stock: tt.seedStock,
-				},
-			); err != nil {
-				t.Fatalf("failed to seed product: %v", err)
-			}
-
-			order := testOrder(uuid.NewV7(), id, tt.qty)
-			placed, _, err := storage.CreateOrder(ctx, order, freshIdem())
-			if tt.wantErrIs != nil {
-				if !errors.Is(err, tt.wantErrIs) {
-					t.Fatalf("got %v, want %v", err, tt.wantErrIs)
-				}
-				got, err := storage.FindByID(ctx, domain.ProductID(id))
-				if err != nil {
-					t.Fatalf("failed to reload product: %v", err)
-				}
-				if got.Stock != tt.seedStock {
-					t.Errorf("stock changed on failed purchase: got %d, want %d", got.Stock, tt.seedStock)
-				}
-				page, ferr := storage.FindOrders(ctx, order.UserID, domain.Cursor{}, 10)
-				if ferr != nil || len(page.Items) != 0 {
-					t.Errorf("failed purchase left an order: err %v, items %+v", ferr, page.Items)
-				}
-				return
-			}
-
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			reloaded, err := storage.FindByID(ctx, domain.ProductID(id))
-			if err != nil {
-				t.Fatalf("failed to reload product: %v", err)
-			}
-			if reloaded.Stock != tt.wantRemaining {
-				t.Errorf("got remaining stock %d, want %d", reloaded.Stock, tt.wantRemaining)
-			}
-			if reloaded.Version != tt.wantVersion {
-				t.Errorf("got version %d, want %d", reloaded.Version, tt.wantVersion)
-			}
-			if placed.ID != order.ID || placed.UserID != order.UserID ||
-				placed.ProductID != domain.ProductID(id) || placed.Quantity != tt.qty {
-				t.Errorf("order fields not preserved: got %+v", placed)
-			}
-			if placed.UnitPrice != testMoney(1000) {
-				t.Errorf("got unit price %+v, want %+v", placed.UnitPrice, testMoney(1000))
-			}
-			if placed.CreatedAt.IsZero() {
-				t.Error("order created_at not set")
-			}
-		})
+	product, err := storage.FindByID(ctx, domain.ProductID(productID))
+	if err != nil {
+		t.Fatalf("failed to reload product: %v", err)
 	}
+	if product.Stock != 3 {
+		t.Errorf("got stock %d, want 3", product.Stock)
+	}
+	if product.Version != 2 {
+		t.Errorf("got version %d, want 2", product.Version)
+	}
+}
 
-	t.Run("non-existing product", func(t *testing.T) {
-		_, _, err := storage.CreateOrder(
-			ctx, testOrder(uuid.NewV7(), uuid.NewV7(), 1), freshIdem(),
-		)
-		if !errors.Is(err, domain.ErrNotFound) {
-			t.Fatalf("got %v, want domain.ErrNotFound", err)
-		}
-	})
+func TestPostgres_CreateOrder_InsufficientStock(t *testing.T) {
+	storage := setupTestContainerDB(t)
+	ctx := t.Context()
+
+	productID := seedProduct(t, storage, 1)
+	order := testOrder(uuid.NewV7(), productID, 2)
+
+	_, _, err := storage.CreateOrder(ctx, order, freshIdem())
+	if !errors.Is(err, domain.ErrInsufficientStock) {
+		t.Fatalf("got %v, want domain.ErrInsufficientStock", err)
+	}
+	if s := productStock(t, storage, productID); s != 1 {
+		t.Errorf("failed purchase changed stock: got %d, want 1", s)
+	}
+	page, err := storage.FindOrders(ctx, order.UserID, domain.Cursor{}, 10)
+	if err != nil {
+		t.Fatalf("find orders: %v", err)
+	}
+	if len(page.Items) != 0 {
+		t.Errorf("failed purchase left orders: %+v", page.Items)
+	}
+}
+
+func TestPostgres_CreateOrder_MissingProduct(t *testing.T) {
+	storage := setupTestContainerDB(t)
+
+	order := testOrder(uuid.NewV7(), uuid.NewV7(), 1)
+	_, _, err := storage.CreateOrder(t.Context(), order, freshIdem())
+	if !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("got %v, want domain.ErrNotFound", err)
+	}
 }
 
 func TestPostgres_CreateOrder_OversellInvariant(t *testing.T) {
