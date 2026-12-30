@@ -3,6 +3,7 @@
 package store
 
 import (
+	"sync"
 	"testing"
 	"time"
 	"uuid"
@@ -56,4 +57,18 @@ func productStock(t *testing.T, storage *Postgres, id uuid.UUID) int64 {
 		t.Fatalf("reload product: %v", err)
 	}
 	return got.Stock
+}
+
+// inParallel releases n calls of fn at once and waits for them.
+func inParallel(n int, fn func()) {
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range n {
+		wg.Go(func() {
+			<-start
+			fn()
+		})
+	}
+	close(start)
+	wg.Wait()
 }

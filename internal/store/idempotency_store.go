@@ -8,7 +8,6 @@ import (
 
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/store/db"
-	"github.com/jackc/pgx/v5"
 )
 
 // PurgeIdempotencyKeys deletes rows past their TTL and returns the count.
@@ -20,51 +19,42 @@ func (pg *Postgres) PurgeIdempotencyKeys(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// createOrderIdempotent claims the key before the decrement so a duplicate replays instead of buying twice.
-func (pg *Postgres) createOrderIdempotent(
-	ctx context.Context, o domain.Order, idem domain.IdempotencyKey,
-) (domain.Order, bool, error) {
-	var replayed bool
-	err := pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
-		claimed, err := q.ClaimIdempotencyKey(ctx, db.ClaimIdempotencyKeyParams{
-			UserID:           o.UserID,
-			Key:              idem,
-			RequestHash:      hashOrderRequest(o),
-			ExpiresInSeconds: pg.idempotencyTTL.Seconds(),
-		})
-		if err != nil {
-			return err
-		}
-		if claimed == 0 {
-			o, replayed, err = replayIdempotent(ctx, q, o, idem)
-			return err
-		}
-
-		if o, err = purchaseTx(ctx, tx, q, o); err != nil {
-			return err
-		}
-		return q.LinkIdempotencyKey(ctx, db.LinkIdempotencyKeyParams{
-			OrderID: &o.ID, UserID: o.UserID, Key: idem,
-		})
+// claimKey reports false if the same payload already holds the key and fails if another one does.
+func (pg *Postgres) claimKey(
+	ctx context.Context, q *db.Queries, userID domain.UserID, idem domain.IdempotencyKey, hash []byte,
+) (bool, error) {
+	claimed, err := q.ClaimIdempotencyKey(ctx, db.ClaimIdempotencyKeyParams{
+		UserID:           userID,
+		Key:              idem,
+		RequestHash:      hash,
+		ExpiresInSeconds: pg.idempotencyTTL.Seconds(),
 	})
 	if err != nil {
-		return domain.Order{}, false, err
+		return false, err
 	}
-	return o, replayed, nil
+	if claimed > 0 {
+		return true, nil
+	}
+
+	stored, err := q.GetIdempotencyHash(ctx, db.GetIdempotencyHashParams{UserID: userID, Key: idem})
+	if err != nil {
+		return false, err
+	}
+	if !bytes.Equal(stored, hash) {
+		return false, domain.ErrIdempotencyMismatch
+	}
+	return false, nil
 }
 
-// replayIdempotent loads the committed order for a conflicting key and rejects a different payload.
-func replayIdempotent(
-	ctx context.Context, q *db.Queries, o domain.Order, idem domain.IdempotencyKey,
-) (domain.Order, bool, error) {
-	row, err := q.GetIdempotentOrder(ctx, db.GetIdempotentOrderParams{UserID: o.UserID, Key: idem})
+// replayOrder loads the order that the key already created.
+func replayOrder(
+	ctx context.Context, q *db.Queries, userID domain.UserID, idem domain.IdempotencyKey,
+) (domain.Order, error) {
+	row, err := q.GetIdempotentOrder(ctx, db.GetIdempotentOrderParams{UserID: userID, Key: idem})
 	if err != nil {
-		return domain.Order{}, false, err
+		return domain.Order{}, err
 	}
-	if !bytes.Equal(row.RequestHash, hashOrderRequest(o)) {
-		return domain.Order{}, false, domain.ErrIdempotencyMismatch
-	}
-	return toOrder(row.Order), true, nil
+	return toOrder(row), nil
 }
 
 // hashOrderRequest fingerprints the payload to catch a reused key with a different body.

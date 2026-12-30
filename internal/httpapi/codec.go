@@ -26,7 +26,6 @@ const (
 	msgCanceled         = "request canceled"
 	msgUnknownRoute     = "unknown route"
 	msgMethodNotAllowed = "method not allowed"
-	msgInvalidQuantity  = "quantity must be between 1 and 10000"
 
 	// statusClientClosedRequest is the nginx convention for a client disconnect, absent from net/http.
 	statusClientClosedRequest = 499

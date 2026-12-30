@@ -117,12 +117,33 @@ func (pg *Postgres) Delete(ctx context.Context, id domain.ProductID) error {
 	})
 }
 
-// CreateOrder decrements stock, records the order, and stores the purchased event in one tx.
-// The transports require an idempotency key, and a known key replays the stored order.
+// CreateOrder claims the key first, so a retry replays the order instead of buying twice.
 func (pg *Postgres) CreateOrder(
 	ctx context.Context, o domain.Order, idem domain.IdempotencyKey,
 ) (domain.Order, bool, error) {
-	return pg.createOrderIdempotent(ctx, o, idem)
+	var replayed bool
+	err := pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
+		claimed, err := pg.claimKey(ctx, q, o.UserID, idem, hashOrderRequest(o))
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			replayed = true
+			o, err = replayOrder(ctx, q, o.UserID, idem)
+			return err
+		}
+
+		if o, err = purchaseTx(ctx, tx, q, o); err != nil {
+			return err
+		}
+		return q.LinkIdempotencyKey(ctx, db.LinkIdempotencyKeyParams{
+			OrderID: &o.ID, UserID: o.UserID, Key: idem,
+		})
+	})
+	if err != nil {
+		return domain.Order{}, false, err
+	}
+	return o, replayed, nil
 }
 
 // purchaseTx does the CreateOrder writes within the caller's tx.

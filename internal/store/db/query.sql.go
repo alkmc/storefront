@@ -55,8 +55,26 @@ func (q *Queries) DeleteProduct(ctx context.Context, id domain.ProductID) (int64
 	return version, err
 }
 
+const getIdempotencyHash = `-- name: GetIdempotencyHash :one
+SELECT request_hash
+FROM idempotency_keys
+WHERE user_id = $1 AND key = $2
+`
+
+type GetIdempotencyHashParams struct {
+	UserID domain.UserID
+	Key    domain.IdempotencyKey
+}
+
+func (q *Queries) GetIdempotencyHash(ctx context.Context, arg GetIdempotencyHashParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getIdempotencyHash, arg.UserID, arg.Key)
+	var request_hash []byte
+	err := row.Scan(&request_hash)
+	return request_hash, err
+}
+
 const getIdempotentOrder = `-- name: GetIdempotentOrder :one
-SELECT ik.request_hash, o.id, o.user_id, o.product_id, o.quantity, o.unit_price_minor, o.currency, o.created_at
+SELECT o.id, o.user_id, o.product_id, o.quantity, o.unit_price_minor, o.currency, o.created_at
 FROM idempotency_keys ik
 JOIN orders o ON o.id = ik.order_id
 WHERE ik.user_id = $1 AND ik.key = $2
@@ -67,23 +85,17 @@ type GetIdempotentOrderParams struct {
 	Key    domain.IdempotencyKey
 }
 
-type GetIdempotentOrderRow struct {
-	RequestHash []byte
-	Order       Order
-}
-
-func (q *Queries) GetIdempotentOrder(ctx context.Context, arg GetIdempotentOrderParams) (GetIdempotentOrderRow, error) {
+func (q *Queries) GetIdempotentOrder(ctx context.Context, arg GetIdempotentOrderParams) (Order, error) {
 	row := q.db.QueryRow(ctx, getIdempotentOrder, arg.UserID, arg.Key)
-	var i GetIdempotentOrderRow
+	var i Order
 	err := row.Scan(
-		&i.RequestHash,
-		&i.Order.ID,
-		&i.Order.UserID,
-		&i.Order.ProductID,
-		&i.Order.Quantity,
-		&i.Order.UnitPriceMinor,
-		&i.Order.Currency,
-		&i.Order.CreatedAt,
+		&i.ID,
+		&i.UserID,
+		&i.ProductID,
+		&i.Quantity,
+		&i.UnitPriceMinor,
+		&i.Currency,
+		&i.CreatedAt,
 	)
 	return i, err
 }

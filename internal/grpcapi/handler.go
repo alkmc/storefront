@@ -140,8 +140,8 @@ func (h *Handler) CreateOrder(
 		return nil, err
 	}
 	qty := req.GetQuantity()
-	if !domain.ValidPurchaseQuantity(qty) {
-		return nil, status.Error(codes.InvalidArgument, "quantity must be between 1 and 10000")
+	if err := domain.ValidatePurchaseQuantity(qty); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
 	order, replayed, err := h.processor.CreateOrder(ctx,
@@ -155,13 +155,18 @@ func (h *Handler) CreateOrder(
 		return nil, h.toStatus(err)
 	}
 	if replayed {
-		if err := grpc.SetHeader(ctx, metadata.Pairs(metaIdempotencyReplayed, "true")); err != nil {
-			h.logger.Warn("set idempotency-replayed header failed", slog.Any("error", err))
-		}
+		h.markReplayed(ctx)
 	}
 	return orderv1.CreateOrderResponse_builder{
 		Order: toOrderProto(order),
 	}.Build(), nil
+}
+
+// markReplayed only logs a failure, since the response itself is still valid.
+func (h *Handler) markReplayed(ctx context.Context) {
+	if err := grpc.SetHeader(ctx, metadata.Pairs(metaIdempotencyReplayed, "true")); err != nil {
+		h.logger.Warn("set idempotency-replayed header failed", slog.Any("error", err))
+	}
 }
 
 // toStatus maps domain errors to gRPC codes and unknown errors to Internal.

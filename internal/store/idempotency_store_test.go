@@ -240,26 +240,17 @@ func concurrentCreateOrders(
 ) map[uuid.UUID]struct{} {
 	t.Helper()
 	ctx := t.Context()
-	var (
-		wg  sync.WaitGroup
-		mu  sync.Mutex
-		ids = make(map[uuid.UUID]struct{})
-	)
-	start := make(chan struct{})
-	for range n {
-		wg.Go(func() {
-			<-start
-			order, _, err := storage.CreateOrder(ctx, testOrder(userID, productID, qty), idem)
-			if err != nil {
-				t.Errorf("concurrent CreateOrder: %v", err)
-				return
-			}
-			mu.Lock()
-			ids[uuid.UUID(order.ID)] = struct{}{}
-			mu.Unlock()
-		})
-	}
-	close(start)
-	wg.Wait()
+	var mu sync.Mutex
+	ids := make(map[uuid.UUID]struct{})
+	inParallel(n, func() {
+		order, _, err := storage.CreateOrder(ctx, testOrder(userID, productID, qty), idem)
+		if err != nil {
+			t.Errorf("concurrent CreateOrder: %v", err)
+			return
+		}
+		mu.Lock()
+		ids[uuid.UUID(order.ID)] = struct{}{}
+		mu.Unlock()
+	})
 	return ids
 }

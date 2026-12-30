@@ -7,7 +7,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"uuid"
@@ -482,29 +481,22 @@ func TestPostgres_CreateOrder_OversellInvariant(t *testing.T) {
 	}
 
 	var (
-		wg           sync.WaitGroup
 		successes    atomic.Int64
 		insufficient atomic.Int64
 	)
-	start := make(chan struct{})
-	for range concurrentBuyers {
-		wg.Go(func() {
-			<-start
-			if _, _, err := storage.CreateOrder(
-				ctx, testOrder(uuid.NewV7(), id, 1), freshIdem(),
-			); err != nil {
-				if !errors.Is(err, domain.ErrInsufficientStock) {
-					t.Errorf("unexpected purchase error: %v", err)
-					return
-				}
-				insufficient.Add(1)
+	inParallel(concurrentBuyers, func() {
+		if _, _, err := storage.CreateOrder(
+			ctx, testOrder(uuid.NewV7(), id, 1), freshIdem(),
+		); err != nil {
+			if !errors.Is(err, domain.ErrInsufficientStock) {
+				t.Errorf("unexpected purchase error: %v", err)
 				return
 			}
-			successes.Add(1)
-		})
-	}
-	close(start)
-	wg.Wait()
+			insufficient.Add(1)
+			return
+		}
+		successes.Add(1)
+	})
 
 	if got := successes.Load(); got != initialStock {
 		t.Errorf("got %d successful purchases, want %d", got, initialStock)

@@ -201,15 +201,7 @@ paths:
       security:
         - bearer: []
       parameters:
-        - name: Idempotency-Key
-          in: header
-          required: true
-          description: Any unique value of printable ASCII characters, such as a UUID.
-          schema:
-            type: string
-            pattern: "^[ -~]+$"
-            minLength: 1
-            maxLength: 255
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -322,6 +314,16 @@ components:
       schema:
         type: string
         format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Any unique value of printable ASCII characters, such as a UUID.
+      schema:
+        type: string
+        pattern: "^[ -~]+$"
+        minLength: 1
+        maxLength: 255
 
   responses:
     BadRequest:

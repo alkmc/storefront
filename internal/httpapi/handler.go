@@ -215,8 +215,8 @@ func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !domain.ValidPurchaseQuantity(in.Quantity) {
-		respondError(w, http.StatusUnprocessableEntity, msgInvalidQuantity)
+	if err := domain.ValidatePurchaseQuantity(in.Quantity); err != nil {
+		respondError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 

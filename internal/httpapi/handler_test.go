@@ -783,7 +783,7 @@ func TestCreateOrder(t *testing.T) {
 			quantity:       0,
 			setupMock:      func() {},
 			expectedStatus: http.StatusUnprocessableEntity,
-			expectedMsg:    msgInvalidQuantity,
+			expectedMsg:    "quantity must be between 1 and 10000",
 		},
 		{
 			name:      "product not found",

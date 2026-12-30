@@ -74,8 +74,13 @@ SET request_hash = EXCLUDED.request_hash,
     expires_at = EXCLUDED.expires_at
 WHERE idempotency_keys.expires_at < now();
 
+-- name: GetIdempotencyHash :one
+SELECT request_hash
+FROM idempotency_keys
+WHERE user_id = $1 AND key = $2;
+
 -- name: GetIdempotentOrder :one
-SELECT ik.request_hash, sqlc.embed(o)
+SELECT o.*
 FROM idempotency_keys ik
 JOIN orders o ON o.id = ik.order_id
 WHERE ik.user_id = $1 AND ik.key = $2;

@@ -85,7 +85,10 @@ func (p ProductPage) NextCursor() string {
 	return p.Items[len(p.Items)-1].ID.String()
 }
 
-// ValidPurchaseQuantity reports whether qty falls within the purchasable range.
-func ValidPurchaseQuantity(qty int64) bool {
-	return qty >= minPurchaseQuantity && qty <= maxPurchaseQuantity
+// ValidatePurchaseQuantity checks qty against the range a single order may buy.
+func ValidatePurchaseQuantity(qty int64) error {
+	if qty < minPurchaseQuantity || qty > maxPurchaseQuantity {
+		return fmt.Errorf("quantity must be between %d and %d", minPurchaseQuantity, maxPurchaseQuantity)
+	}
+	return nil
 }
