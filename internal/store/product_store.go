@@ -41,10 +41,7 @@ func (pg *Postgres) FindByID(
 ) (domain.Product, error) {
 	row, err := pg.queries.GetProduct(ctx, id)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.Product{}, domain.ErrNotFound
-		}
-		return domain.Product{}, mapDBError(err)
+		return domain.Product{}, mapDBError(mapNoRows(err))
 	}
 
 	return toProduct(row), nil
@@ -85,10 +82,7 @@ func (pg *Postgres) Update(
 			Currency:   p.Price.Currency,
 		})
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return domain.ErrNotFound
-			}
-			return err
+			return mapNoRows(err)
 		}
 		p = toProduct(updated)
 		return outbox.Insert(ctx, tx, event.New(event.TypeUpdated, p))
@@ -104,13 +98,10 @@ func (pg *Postgres) Delete(ctx context.Context, id domain.ProductID) error {
 	return pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
 		version, err := q.DeleteProduct(ctx, id)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return domain.ErrNotFound
-			}
 			if isProductInUse(err) {
 				return domain.ErrProductInUse
 			}
-			return err
+			return mapNoRows(err)
 		}
 		deleted := domain.Product{ID: id, Version: version}
 		return outbox.Insert(ctx, tx, event.New(event.TypeDeleted, deleted))

@@ -2,11 +2,9 @@ package store
 
 import (
 	"context"
-	"errors"
 
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/store/db"
-	"github.com/jackc/pgx/v5"
 )
 
 // FindOrder returns the order only when it belongs to userID, anything else is ErrNotFound.
@@ -15,10 +13,7 @@ func (pg *Postgres) FindOrder(
 ) (domain.Order, error) {
 	row, err := pg.queries.GetOrder(ctx, db.GetOrderParams{ID: orderID, UserID: userID})
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.Order{}, domain.ErrNotFound
-		}
-		return domain.Order{}, mapDBError(err)
+		return domain.Order{}, mapDBError(mapNoRows(err))
 	}
 
 	return toOrder(row), nil
