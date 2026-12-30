@@ -2,7 +2,7 @@ version: "2"
 sql:
   - engine: postgresql
     schema: postgres/migrations
-    queries: internal/store/query.sql
+    queries: internal/store/db
     gen:
       go:
         package: db
@@ -24,7 +24,7 @@ sql:
           - {column: idempotency_keys.order_id, go_type: {import: github.com/alkmc/storefront/internal/domain, type: OrderID, pointer: true}}
   - engine: postgresql
     schema: postgres/migrations
-    queries: internal/inventory/query.sql
+    queries: internal/inventory/db
     gen:
       go:
         package: db
@@ -36,7 +36,7 @@ sql:
           - {db_type: uuid, go_type: uuid.UUID}
   - engine: postgresql
     schema: postgres/migrations
-    queries: internal/outbox/query.sql
+    queries: internal/outbox/db
     gen:
       go:
         package: db
