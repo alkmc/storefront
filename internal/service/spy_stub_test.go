@@ -69,6 +69,7 @@ type SpyStore struct {
 	FindAllFn     func(context.Context, domain.Cursor, int) (domain.ProductPage, error)
 	UpdateFn      func(context.Context, domain.Product) (domain.Product, error)
 	DeleteFn      func(context.Context, domain.ProductID) error
+	RestockFn     func(context.Context, domain.RestockRequest) (domain.Product, bool, error)
 	CreateOrderFn func(context.Context, domain.Order, domain.IdempotencyKey) (domain.Order, bool, error)
 
 	FindOrderFn  func(context.Context, domain.UserID, domain.OrderID) (domain.Order, error)
@@ -100,6 +101,15 @@ func (s *SpyStore) Delete(ctx context.Context, id domain.ProductID) error {
 		return s.DeleteFn(ctx, id)
 	}
 	return nil
+}
+
+func (s *SpyStore) Restock(
+	ctx context.Context, req domain.RestockRequest,
+) (domain.Product, bool, error) {
+	if s.RestockFn != nil {
+		return s.RestockFn(ctx, req)
+	}
+	return domain.Product{}, false, nil
 }
 
 func (s *SpyStore) CreateOrder(

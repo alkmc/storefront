@@ -23,6 +23,7 @@ type stubProcessor struct {
 	findAll     func(context.Context, domain.Cursor, int) (domain.ProductPage, error)
 	update      func(context.Context, domain.Product) (domain.Product, error)
 	delete      func(context.Context, domain.ProductID) error
+	restock     func(context.Context, domain.RestockRequest) (domain.Product, bool, error)
 	createOrder func(context.Context, domain.OrderRequest) (domain.Order, bool, error)
 
 	findOrder  func(context.Context, domain.UserID, domain.OrderID) (domain.Order, error)
@@ -38,6 +39,9 @@ func (s *stubProcessor) failWith(err error) {
 	}
 	s.update = func(context.Context, domain.Product) (domain.Product, error) { return domain.Product{}, err }
 	s.delete = func(context.Context, domain.ProductID) error { return err }
+	s.restock = func(context.Context, domain.RestockRequest) (domain.Product, bool, error) {
+		return domain.Product{}, false, err
+	}
 	s.createOrder = func(context.Context, domain.OrderRequest) (domain.Order, bool, error) {
 		return domain.Order{}, false, err
 	}
@@ -80,6 +84,12 @@ func (s *stubProcessor) Delete(
 	ctx context.Context, id domain.ProductID,
 ) error {
 	return s.delete(ctx, id)
+}
+
+func (s *stubProcessor) Restock(
+	ctx context.Context, req domain.RestockRequest,
+) (domain.Product, bool, error) {
+	return s.restock(ctx, req)
 }
 
 func (s *stubProcessor) CreateOrder(

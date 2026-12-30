@@ -32,7 +32,17 @@ func testOrder(userID, productID uuid.UUID, qty int64) domain.Order {
 	}
 }
 
-// freshIdem returns a unique idempotency key so independent orders never collide.
+// testRestock builds a restock request with a unique idempotency key.
+func testRestock(userID, productID uuid.UUID, qty int64) domain.RestockRequest {
+	return domain.RestockRequest{
+		UserID:         domain.UserID(userID),
+		ProductID:      domain.ProductID(productID),
+		Quantity:       qty,
+		IdempotencyKey: freshIdem(),
+	}
+}
+
+// freshIdem returns a unique idempotency key so independent requests never collide.
 func freshIdem() domain.IdempotencyKey {
 	return domain.IdempotencyKey(uuid.NewV7().String())
 }
@@ -47,6 +57,18 @@ func seedProduct(t *testing.T, storage *Postgres, stock int64) uuid.UUID {
 		t.Fatalf("seed product: %v", err)
 	}
 	return id
+}
+
+// restockProduct adds units to the product and returns the request so a test can replay it.
+func restockProduct(
+	t *testing.T, storage *Postgres, userID, productID uuid.UUID, qty int64,
+) domain.RestockRequest {
+	t.Helper()
+	req := testRestock(userID, productID, qty)
+	if _, _, err := storage.Restock(t.Context(), req); err != nil {
+		t.Fatalf("restock product: %v", err)
+	}
+	return req
 }
 
 // productStock reloads the product and returns its current stock.

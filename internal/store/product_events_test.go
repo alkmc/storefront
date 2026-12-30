@@ -38,6 +38,7 @@ func TestPostgres_WritesEmitEventsInTx(t *testing.T) {
 		t.Fatalf("update: %v", err)
 	}
 	purchaseOrder(t, storage, domain.UserID(uuid.NewV7()), id)
+	restockProduct(t, storage, uuid.NewV7(), id, 4)
 	// the FK from orders blocks the delete, clear the order first to keep the full lifecycle
 	migrator := pgtest.As(t, storage.pool, pgtest.Migrator)
 	if _, err := migrator.Exec(ctx,
@@ -72,9 +73,16 @@ func TestPostgres_WritesEmitEventsInTx(t *testing.T) {
 			stock:     4,
 		},
 		{
+			name:      "restock",
+			eventType: event.TypeUpdated,
+			version:   4,
+			quantity:  0,
+			stock:     8,
+		},
+		{
 			name:      "delete",
 			eventType: event.TypeDeleted,
-			version:   4,
+			version:   5,
 			quantity:  0,
 			stock:     0,
 		},

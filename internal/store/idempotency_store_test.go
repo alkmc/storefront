@@ -79,6 +79,33 @@ func TestPostgres_CreateOrder_IdempotencyMismatch(t *testing.T) {
 	}
 }
 
+// TestPostgres_CreateOrder_KeyScopedPerUser uses unequal quantities, so a shared key cannot pass as a replay.
+func TestPostgres_CreateOrder_KeyScopedPerUser(t *testing.T) {
+	storage := setupTestContainerDB(t)
+
+	productID := seedProduct(t, storage, 5)
+	userA := uuid.NewV7()
+	userB := uuid.NewV7()
+	createOrder := func(userID uuid.UUID, qty int64) domain.Order {
+		t.Helper()
+		o, _, err := storage.CreateOrder(t.Context(), testOrder(userID, productID, qty), "shared-key")
+		if err != nil {
+			t.Fatalf("create order: %v", err)
+		}
+		return o
+	}
+
+	orderA := createOrder(userA, 1)
+	orderB := createOrder(userB, 2)
+
+	if diff := cmp.Diff(orderA, createOrder(userA, 1)); diff != "" {
+		t.Errorf("user A's replay returned another order (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(orderB, createOrder(userB, 2)); diff != "" {
+		t.Errorf("user B's replay returned another order (-want +got):\n%s", diff)
+	}
+}
+
 func TestPostgres_CreateOrder_KeyReusableAfterFailure(t *testing.T) {
 	storage := setupTestContainerDB(t)
 	ctx := t.Context()

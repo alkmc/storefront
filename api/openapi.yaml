@@ -99,7 +99,7 @@ paths:
     put:
       operationId: updateProduct
       summary: Change a product's name and price
-      description: Stock only changes when the product is ordered.
+      description: Leaves the stock untouched. Orders and restocks change it.
       tags: [products]
       security:
         - bearer: [admin]
@@ -157,6 +157,62 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: The product has orders
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
+  /v1/products/{id}/restock:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      operationId: restockProduct
+      summary: Add units to a product's stock
+      description: >-
+        Retrying with the same Idempotency-Key adds nothing and returns the product as it is now.
+        Keys expire after 24 hours by default, and a key reused after that adds the units again.
+      tags: [products]
+      security:
+        - bearer: [admin]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestockProduct"
+      responses:
+        "200":
+          description: The product with its current stock
+          headers:
+            Idempotency-Replayed:
+              description: Present when the key was already used and no units were added.
+              schema:
+                type: string
+                enum: ["true"]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Product"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/BodyTimeout"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "422":
+          description: The quantity is out of range, or the key was already used with a different payload
           content:
             application/json:
               schema:
@@ -516,6 +572,17 @@ components:
           description: Must not contain NUL characters.
         price:
           $ref: "#/components/schemas/MoneyInput"
+    RestockProduct:
+      type: object
+      additionalProperties: false
+      required: [quantity]
+      properties:
+        quantity:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 1000000
+          description: Units to add, not the new stock.
     CreateOrder:
       type: object
       additionalProperties: false

@@ -93,6 +93,37 @@ func (pg *Postgres) Update(
 	return p, nil
 }
 
+// Restock adds units and stores the updated event in one tx, a known key only returns the current product.
+func (pg *Postgres) Restock(
+	ctx context.Context, req domain.RestockRequest,
+) (domain.Product, bool, error) {
+	var (
+		p        domain.Product
+		replayed bool
+	)
+	err := pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
+		claimed, err := pg.claimKey(ctx, q, req.UserID, req.IdempotencyKey, hashRestockRequest(req))
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			replayed = true
+			row, err := q.GetProduct(ctx, req.ProductID)
+			if err != nil {
+				return mapNoRows(err)
+			}
+			p = toProduct(row)
+			return nil
+		}
+		p, err = restockTx(ctx, tx, q, req)
+		return err
+	})
+	if err != nil {
+		return domain.Product{}, false, err
+	}
+	return p, replayed, nil
+}
+
 // Delete removes the product and stores its deleted event in one tx.
 func (pg *Postgres) Delete(ctx context.Context, id domain.ProductID) error {
 	return pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
@@ -135,6 +166,22 @@ func (pg *Postgres) CreateOrder(
 		return domain.Order{}, false, err
 	}
 	return o, replayed, nil
+}
+
+// restockTx does the Restock writes within the caller's tx.
+func restockTx(
+	ctx context.Context, tx pgx.Tx, q *db.Queries, req domain.RestockRequest,
+) (domain.Product, error) {
+	row, err := q.AddStock(ctx, db.AddStockParams{ID: req.ProductID, Quantity: req.Quantity})
+	if err != nil {
+		return domain.Product{}, mapNoRows(err)
+	}
+
+	p := toProduct(row)
+	if err := outbox.Insert(ctx, tx, event.New(event.TypeUpdated, p)); err != nil {
+		return domain.Product{}, err
+	}
+	return p, nil
 }
 
 // purchaseTx does the CreateOrder writes within the caller's tx.

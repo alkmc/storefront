@@ -16,6 +16,8 @@ service ProductService {
   rpc UpdateProduct(UpdateProductRequest) returns (UpdateProductResponse);
   // DeleteProduct removes a product by id.
   rpc DeleteProduct(DeleteProductRequest) returns (DeleteProductResponse);
+  // RestockProduct adds units to a product's stock and requires idempotency-key metadata.
+  rpc RestockProduct(RestockProductRequest) returns (RestockProductResponse);
 }
 
 // Money is an amount in the smallest unit of an ISO 4217 currency.
@@ -75,3 +77,12 @@ message DeleteProductRequest {
 }
 
 message DeleteProductResponse {}
+
+message RestockProductRequest {
+  string id = 1;
+  int64 quantity = 2;
+}
+
+message RestockProductResponse {
+  Product product = 1;
+}

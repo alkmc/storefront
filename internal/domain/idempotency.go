@@ -13,7 +13,7 @@ var ErrIdempotencyMismatch = errors.New("domain: idempotency key reused with dif
 // MaxIdempotencyKeyLen bounds the opaque key both transports accept.
 const MaxIdempotencyKeyLen = 255
 
-// IdempotencyKey is the caller-supplied opaque key that makes order creation replay-safe.
+// IdempotencyKey is the caller-supplied opaque key that makes orders and restocks replay-safe.
 type IdempotencyKey string
 
 // Validate accepts only printable ASCII, since gRPC metadata allows nothing else.

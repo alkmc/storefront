@@ -111,6 +111,14 @@ func TestService_WritersOnlyInvalidate(t *testing.T) {
 			},
 		},
 		{
+			name: "restock",
+			call: func(s *Service) error {
+				_, _, err := s.Restock(t.Context(),
+					domain.RestockRequest{ProductID: domain.ProductID(id), Quantity: 1})
+				return err
+			},
+		},
+		{
 			name: "create order",
 			call: func(s *Service) error {
 				_, _, err := s.CreateOrder(t.Context(),
@@ -143,6 +151,41 @@ func TestService_WritersOnlyInvalidate(t *testing.T) {
 				t.Errorf("invalidated %q, want %q", got, id.String())
 			}
 		})
+	}
+}
+
+func TestService_Restock_Replay(t *testing.T) {
+	want := domain.RestockRequest{
+		UserID:         domain.UserID(uuid.NewV7()),
+		ProductID:      domain.ProductID(uuid.NewV7()),
+		Quantity:       2,
+		IdempotencyKey: "key",
+	}
+	var got domain.RestockRequest
+	spyStore := new(SpyStore{
+		RestockFn: func(_ context.Context, req domain.RestockRequest) (domain.Product, bool, error) {
+			got = req
+			return domain.Product{ID: req.ProductID, Stock: 7}, true, nil
+		},
+	})
+	spyCache := new(SpyCache{})
+	svc := NewService(spyStore, spyCache, testLoadTimeout, testLogger)
+
+	p, replayed, err := svc.Restock(t.Context(), want)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != want {
+		t.Errorf("got request %+v, want %+v", got, want)
+	}
+	if !replayed {
+		t.Error("the replay flag was lost")
+	}
+	if p.Stock != 7 {
+		t.Errorf("got stock %d, want 7", p.Stock)
+	}
+	if spyCache.Invalidates != 1 {
+		t.Errorf("Invalidates = %d, want 1 on a replay", spyCache.Invalidates)
 	}
 }
 

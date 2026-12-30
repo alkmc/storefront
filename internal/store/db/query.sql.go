@@ -12,6 +12,32 @@ import (
 	"github.com/alkmc/storefront/internal/domain"
 )
 
+const addStock = `-- name: AddStock :one
+UPDATE products
+SET stock = stock + $1, version = version + 1
+WHERE id = $2
+RETURNING id, price_minor, version, stock, name, currency
+`
+
+type AddStockParams struct {
+	Quantity int64
+	ID       domain.ProductID
+}
+
+func (q *Queries) AddStock(ctx context.Context, arg AddStockParams) (Product, error) {
+	row := q.db.QueryRow(ctx, addStock, arg.Quantity, arg.ID)
+	var i Product
+	err := row.Scan(
+		&i.ID,
+		&i.PriceMinor,
+		&i.Version,
+		&i.Stock,
+		&i.Name,
+		&i.Currency,
+	)
+	return i, err
+}
+
 const claimIdempotencyKey = `-- name: ClaimIdempotencyKey :execrows
 INSERT INTO idempotency_keys (user_id, key, request_hash, expires_at)
 VALUES ($1, $2, $3, now() + make_interval(secs => $4))

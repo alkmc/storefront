@@ -130,6 +130,104 @@ func TestHandler_DeleteProduct(t *testing.T) {
 	}
 }
 
+func TestHandler_RestockProduct(t *testing.T) {
+	want := testRestock()
+	product := domain.Product{ID: want.ProductID, Stock: 7}
+
+	tests := []struct {
+		name     string
+		replayed bool
+	}{
+		{name: "first call", replayed: false},
+		{name: "replay", replayed: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got domain.RestockRequest
+			client := newProductClient(t, stubProcessor{
+				RestockFn: func(_ context.Context, req domain.RestockRequest) (domain.Product, bool, error) {
+					got = req
+					return product, tt.replayed, nil
+				},
+			})
+
+			resp, header, err := callRestock(t, client, want)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if got != want {
+				t.Errorf("got request %+v, want %+v", got, want)
+			}
+			if stock := resp.GetProduct().GetStock(); stock != product.Stock {
+				t.Errorf("got stock %d, want %d", stock, product.Stock)
+			}
+			replayed := len(header.Get(metaIdempotencyReplayed)) > 0
+			if replayed != tt.replayed {
+				t.Errorf("replayed metadata present: %t, want %t", replayed, tt.replayed)
+			}
+		})
+	}
+}
+
+func TestHandler_RestockProduct_Errors(t *testing.T) {
+	tests := []struct {
+		name       string
+		key        domain.IdempotencyKey
+		quantity   int64
+		serviceErr error
+		want       codes.Code
+	}{
+		{
+			name:       "missing key",
+			key:        "",
+			quantity:   5,
+			serviceErr: nil,
+			want:       codes.InvalidArgument,
+		},
+		{
+			name:       "quantity below min",
+			key:        "key",
+			quantity:   0,
+			serviceErr: nil,
+			want:       codes.InvalidArgument,
+		},
+		{
+			name:       "quantity over max",
+			key:        "key",
+			quantity:   1_000_001,
+			serviceErr: nil,
+			want:       codes.InvalidArgument,
+		},
+		{
+			name:       "missing product",
+			key:        "key",
+			quantity:   5,
+			serviceErr: domain.ErrNotFound,
+			want:       codes.NotFound,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newProductClient(t, stubProcessor{
+				RestockFn: func(context.Context, domain.RestockRequest) (domain.Product, bool, error) {
+					return domain.Product{}, false, tt.serviceErr
+				},
+			})
+			req := testRestock()
+			req.IdempotencyKey = tt.key
+			req.Quantity = tt.quantity
+
+			_, _, err := callRestock(t, client, req)
+			if got := status.Code(err); got != tt.want {
+				t.Errorf("got code %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestHandler_CreateOrder(t *testing.T) {
 	id := uuid.NewV7()
 	sub := uuid.NewV7()
@@ -186,6 +284,18 @@ func TestHandler_ErrorMapping(t *testing.T) {
 			proc: stubProcessor{},
 			call: func(ctx context.Context, c catalogv1.ProductServiceClient) error {
 				_, err := c.GetProduct(ctx, catalogv1.GetProductRequest_builder{Id: "not-a-uuid"}.Build())
+				return err
+			},
+			want: codes.InvalidArgument,
+		},
+		{
+			name: "invalid uuid on restock",
+			proc: stubProcessor{},
+			call: func(ctx context.Context, c catalogv1.ProductServiceClient) error {
+				ctx = metadata.AppendToOutgoingContext(ctx, metaIdempotencyKey, "key")
+				_, err := c.RestockProduct(ctx, catalogv1.RestockProductRequest_builder{
+					Id: "not-a-uuid", Quantity: 5,
+				}.Build())
 				return err
 			},
 			want: codes.InvalidArgument,
@@ -499,6 +609,35 @@ func TestHandler_ListOrders(t *testing.T) {
 
 func testMoney(amount int64) *catalogv1.Money {
 	return catalogv1.Money_builder{MinorAmount: amount, Currency: string(domain.CurrencyPLN)}.Build()
+}
+
+// testRestock returns a valid restock request.
+func testRestock() domain.RestockRequest {
+	return domain.RestockRequest{
+		UserID:         domain.UserID(uuid.NewV7()),
+		ProductID:      domain.ProductID(uuid.NewV7()),
+		Quantity:       5,
+		IdempotencyKey: "key",
+	}
+}
+
+// callRestock sends the restock as its admin and returns the response headers, an empty key is left out.
+func callRestock(
+	t *testing.T, client catalogv1.ProductServiceClient, r domain.RestockRequest,
+) (*catalogv1.RestockProductResponse, metadata.MD, error) {
+	t.Helper()
+	ctx := authCtx(t, uuid.UUID(r.UserID), auth.RoleAdmin)
+	if r.IdempotencyKey != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, metaIdempotencyKey, string(r.IdempotencyKey))
+	}
+	req := catalogv1.RestockProductRequest_builder{
+		Id:       r.ProductID.String(),
+		Quantity: r.Quantity,
+	}.Build()
+
+	var header metadata.MD
+	resp, err := client.RestockProduct(ctx, req, grpc.Header(&header))
+	return resp, header, err
 }
 
 // newProductClient wires the handler behind an in-memory gRPC server over bufconn.

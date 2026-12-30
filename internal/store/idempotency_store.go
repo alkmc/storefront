@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"strconv"
+	"fmt"
 
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/store/db"
@@ -59,6 +59,12 @@ func replayOrder(
 
 // hashOrderRequest fingerprints the payload to catch a reused key with a different body.
 func hashOrderRequest(o domain.Order) []byte {
-	sum := sha256.Sum256([]byte(o.ProductID.String() + "|" + strconv.FormatInt(o.Quantity, 10)))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%d", o.ProductID, o.Quantity))
+	return sum[:]
+}
+
+// hashRestockRequest is prefixed so a restock never matches an order for the same product and quantity.
+func hashRestockRequest(req domain.RestockRequest) []byte {
+	sum := sha256.Sum256(fmt.Appendf(nil, "restock|%s|%d", req.ProductID, req.Quantity))
 	return sum[:]
 }

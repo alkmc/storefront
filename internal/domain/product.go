@@ -26,9 +26,11 @@ const (
 	// maxInitialStock keeps products.stock far below its BIGINT limit, which leaves room to add units later.
 	maxInitialStock = 1_000_000_000
 
-	minPurchaseQuantity = 1
-	// maxPurchaseQuantity caps a request so absurd quantities fail as invalid input, not insufficient stock.
+	minQuantity = 1
+	// maxPurchaseQuantity caps a request so huge quantities fail as invalid input, not insufficient stock.
 	maxPurchaseQuantity = 10000
+	// maxRestockQuantity caps a request so huge quantities fail as invalid input, not as a stock overflow.
+	maxRestockQuantity = 1_000_000
 )
 
 type (
@@ -41,6 +43,13 @@ type (
 		Price   Money
 		Stock   int64
 		Version int64
+	}
+	// RestockRequest describes the units an admin wants to add to a product's stock.
+	RestockRequest struct {
+		UserID         UserID
+		ProductID      ProductID
+		Quantity       int64
+		IdempotencyKey IdempotencyKey
 	}
 	// ProductPage is a single keyset page.
 	ProductPage struct {
@@ -87,8 +96,17 @@ func (p ProductPage) NextCursor() string {
 
 // ValidatePurchaseQuantity checks qty against the range a single order may buy.
 func ValidatePurchaseQuantity(qty int64) error {
-	if qty < minPurchaseQuantity || qty > maxPurchaseQuantity {
-		return fmt.Errorf("quantity must be between %d and %d", minPurchaseQuantity, maxPurchaseQuantity)
+	return validateQuantity(qty, maxPurchaseQuantity)
+}
+
+// ValidateRestockQuantity checks qty against the range a single restock may add.
+func ValidateRestockQuantity(qty int64) error {
+	return validateQuantity(qty, maxRestockQuantity)
+}
+
+func validateQuantity(qty, maxQty int64) error {
+	if qty < minQuantity || qty > maxQty {
+		return fmt.Errorf("quantity must be between %d and %d", minQuantity, maxQty)
 	}
 	return nil
 }

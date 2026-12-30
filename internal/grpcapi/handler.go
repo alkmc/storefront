@@ -24,6 +24,7 @@ type (
 		FindAll(context.Context, domain.Cursor, int) (domain.ProductPage, error)
 		Update(context.Context, domain.Product) (domain.Product, error)
 		Delete(context.Context, domain.ProductID) error
+		Restock(context.Context, domain.RestockRequest) (domain.Product, bool, error)
 		CreateOrder(context.Context, domain.OrderRequest) (domain.Order, bool, error)
 		FindOrder(context.Context, domain.UserID, domain.OrderID) (domain.Order, error)
 		FindOrders(context.Context, domain.UserID, domain.Cursor, int) (domain.OrderPage, error)
@@ -123,6 +124,42 @@ const (
 	metaIdempotencyKey      = "idempotency-key"
 	metaIdempotencyReplayed = "idempotency-replayed"
 )
+
+func (h *Handler) RestockProduct(
+	ctx context.Context, req *catalogv1.RestockProductRequest,
+) (*catalogv1.RestockProductResponse, error) {
+	userID, err := h.callerID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := uuid.Parse(req.GetId())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	idem, err := idempotencyFromMetadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	qty := req.GetQuantity()
+	if err := domain.ValidateRestockQuantity(qty); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
+	p, replayed, err := h.processor.Restock(ctx,
+		domain.RestockRequest{
+			UserID:         userID,
+			ProductID:      domain.ProductID(id),
+			Quantity:       qty,
+			IdempotencyKey: idem,
+		})
+	if err != nil {
+		return nil, h.toStatus(err)
+	}
+	if replayed {
+		h.markReplayed(ctx)
+	}
+	return catalogv1.RestockProductResponse_builder{Product: toProductProto(p)}.Build(), nil
+}
 
 func (h *Handler) CreateOrder(
 	ctx context.Context, req *orderv1.CreateOrderRequest,

@@ -19,6 +19,7 @@ type (
 		FindAll(context.Context, domain.Cursor, int) (domain.ProductPage, error)
 		Update(context.Context, domain.Product) (domain.Product, error)
 		Delete(context.Context, domain.ProductID) error
+		Restock(context.Context, domain.RestockRequest) (domain.Product, bool, error)
 	}
 	orderStorer interface {
 		// CreateOrder also decrements the product stock in one tx.
@@ -126,6 +127,18 @@ func (s *Service) Delete(ctx context.Context, id domain.ProductID) error {
 	}
 	s.invalidate(ctx, uuid.UUID(id))
 	return nil
+}
+
+// Restock invalidates on a replay too, since the first call may have died before doing so.
+func (s *Service) Restock(
+	ctx context.Context, req domain.RestockRequest,
+) (domain.Product, bool, error) {
+	p, replayed, err := s.store.Restock(ctx, req)
+	if err != nil {
+		return domain.Product{}, false, err
+	}
+	s.invalidate(ctx, uuid.UUID(req.ProductID))
+	return p, replayed, nil
 }
 
 // CreateOrder places an order. A replay leaves the stock unchanged, so it keeps the cached product.

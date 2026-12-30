@@ -38,6 +38,12 @@ SET stock = stock - @quantity, version = version + 1
 WHERE id = @id AND stock >= @quantity
 RETURNING *;
 
+-- name: AddStock :one
+UPDATE products
+SET stock = stock + @quantity, version = version + 1
+WHERE id = @id
+RETURNING *;
+
 -- name: ProductExists :one
 SELECT EXISTS(SELECT 1 FROM products WHERE id = $1);
 

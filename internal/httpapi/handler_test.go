@@ -426,6 +426,14 @@ func TestRouting(t *testing.T) {
 			wantMsg:   msgMethodNotAllowed,
 		},
 		{
+			name:      "wrong method on restock",
+			method:    http.MethodGet,
+			path:      "/v1/products/" + id + "/restock",
+			wantCode:  http.StatusMethodNotAllowed,
+			wantAllow: "POST",
+			wantMsg:   msgMethodNotAllowed,
+		},
+		{
 			name:      "wrong method on orders",
 			method:    http.MethodDelete,
 			path:      "/v1/orders",
@@ -728,6 +736,139 @@ func TestUpdateProduct(t *testing.T) {
 				t.Errorf("got msg %q, want %q", e.Message, tt.expectedMsg)
 			}
 		})
+	}
+}
+
+func TestRestock(t *testing.T) {
+	want := testRestock()
+	product := domain.Product{
+		ID:    want.ProductID,
+		Name:  "Widget",
+		Price: testMoney(),
+		Stock: 7,
+	}
+	wantProduct := productResponse{
+		ID:    uuid.UUID(want.ProductID),
+		Name:  "Widget",
+		Price: toMoneyDTO(testMoney()),
+		Stock: 7,
+	}
+
+	tests := []struct {
+		name       string
+		replayed   bool
+		wantHeader string
+	}{
+		{name: "first call", replayed: false, wantHeader: ""},
+		{name: "replay", replayed: true, wantHeader: "true"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got domain.RestockRequest
+			mux, proc := setupTest(t)
+			proc.restock = func(_ context.Context, req domain.RestockRequest) (domain.Product, bool, error) {
+				got = req
+				return product, tt.replayed, nil
+			}
+
+			resp := postRestock(t, mux, want)
+
+			if resp.Code != http.StatusOK {
+				t.Fatalf("got status %d, want %d: %s", resp.Code, http.StatusOK, resp.Body)
+			}
+			if got != want {
+				t.Errorf("got request %+v, want %+v", got, want)
+			}
+			gotProduct := decodeJSON[productResponse](t, resp.Body)
+			if gotProduct != wantProduct {
+				t.Errorf("got product %+v, want %+v", gotProduct, wantProduct)
+			}
+			header := resp.Header().Get(headerIdempotencyReplayed)
+			if header != tt.wantHeader {
+				t.Errorf("got %s %q, want %q", headerIdempotencyReplayed, header, tt.wantHeader)
+			}
+		})
+	}
+}
+
+func TestRestock_Errors(t *testing.T) {
+	tests := []struct {
+		name       string
+		key        domain.IdempotencyKey
+		quantity   int64
+		serviceErr error
+		wantCode   int
+		wantMsg    string
+	}{
+		{
+			name:       "missing key",
+			key:        "",
+			quantity:   5,
+			serviceErr: nil,
+			wantCode:   http.StatusBadRequest,
+			wantMsg:    msgIdempotencyRequired,
+		},
+		{
+			name:       "quantity out of range",
+			key:        "key",
+			quantity:   0,
+			serviceErr: nil,
+			wantCode:   http.StatusUnprocessableEntity,
+			wantMsg:    "quantity must be between 1 and 1000000",
+		},
+		{
+			name:       "missing product",
+			key:        "key",
+			quantity:   5,
+			serviceErr: domain.ErrNotFound,
+			wantCode:   http.StatusNotFound,
+			wantMsg:    "product not found",
+		},
+		{
+			name:       "key used for something else",
+			key:        "key",
+			quantity:   5,
+			serviceErr: domain.ErrIdempotencyMismatch,
+			wantCode:   http.StatusUnprocessableEntity,
+			wantMsg:    msgIdempotencyMismatch,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mux, proc := setupTest(t)
+			proc.restock = func(context.Context, domain.RestockRequest) (domain.Product, bool, error) {
+				return domain.Product{}, false, tt.serviceErr
+			}
+			req := testRestock()
+			req.IdempotencyKey = tt.key
+			req.Quantity = tt.quantity
+
+			resp := postRestock(t, mux, req)
+
+			if resp.Code != tt.wantCode {
+				t.Errorf("got status %d, want %d", resp.Code, tt.wantCode)
+			}
+			if e := decodeJSON[messageResponse](t, resp.Body); e.Message != tt.wantMsg {
+				t.Errorf("got msg %q, want %q", e.Message, tt.wantMsg)
+			}
+		})
+	}
+}
+
+func TestRestock_InvalidProductID(t *testing.T) {
+	mux, _ := setupTest(t)
+	body := strings.NewReader(`{"quantity":5}`)
+	req := newAuthorizedRequest(t, http.MethodPost, "/v1/products/nope/restock", body)
+	resp := httptest.NewRecorder()
+	mux.ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusBadRequest {
+		t.Errorf("got status %d, want %d", resp.Code, http.StatusBadRequest)
+	}
+	if e := decodeJSON[messageResponse](t, resp.Body); e.Message != "invalid uuid" {
+		t.Errorf("got msg %q, want %q", e.Message, "invalid uuid")
 	}
 }
 
@@ -1140,6 +1281,7 @@ func validAPIRequests() []operation {
 	const (
 		id          = "0190a5a4-0000-7000-8000-000000000000"
 		productBody = `{"name":"a long enough name","price":{"minorAmount":100,"currency":"PLN"}}`
+		restockBody = `{"quantity":1000000}`
 		orderBody   = `{"productId":"` + id + `","quantity":1}`
 	)
 	return []operation{
@@ -1148,6 +1290,7 @@ func validAPIRequests() []operation {
 		{method: http.MethodGet, path: "/v1/products/" + id},
 		{method: http.MethodPut, path: "/v1/products/" + id, body: productBody},
 		{method: http.MethodDelete, path: "/v1/products/" + id},
+		{method: http.MethodPost, path: "/v1/products/" + id + "/restock", body: restockBody},
 		{method: http.MethodGet, path: "/v1/orders"},
 		{method: http.MethodPost, path: "/v1/orders", body: orderBody},
 		{method: http.MethodGet, path: "/v1/orders/" + id},
@@ -1162,6 +1305,34 @@ func newAuthorizedRequest(t *testing.T, method, url string, body io.Reader) *htt
 	req.Header.Set("Authorization", bearer(t, uuid.NewV7(), auth.RoleAdmin))
 	req.Header.Set(headerIdempotencyKey, uuid.NewV7().String())
 	return req
+}
+
+// testRestock returns a valid restock request.
+func testRestock() domain.RestockRequest {
+	return domain.RestockRequest{
+		UserID:         domain.UserID(uuid.NewV7()),
+		ProductID:      domain.ProductID(uuid.NewV7()),
+		Quantity:       5,
+		IdempotencyKey: "key",
+	}
+}
+
+// postRestock sends the restock as its admin, an empty key leaves the Idempotency-Key header out.
+func postRestock(t *testing.T, mux http.Handler, r domain.RestockRequest) *httptest.ResponseRecorder {
+	t.Helper()
+	url := "/v1/products/" + r.ProductID.String() + "/restock"
+	body := fmt.Sprintf(`{"quantity":%d}`, r.Quantity)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, url, strings.NewReader(body))
+	req.Header.Set("Content-Type", MediaTypeJSON)
+	req.Header.Set("Authorization", bearer(t, uuid.UUID(r.UserID), auth.RoleAdmin))
+	if r.IdempotencyKey != "" {
+		req.Header.Set(headerIdempotencyKey, string(r.IdempotencyKey))
+	}
+
+	resp := httptest.NewRecorder()
+	mux.ServeHTTP(resp, req)
+	return resp
 }
 
 func newToken(t *testing.T, sub uuid.UUID, exp time.Time, roles ...string) string {

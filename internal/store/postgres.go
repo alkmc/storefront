@@ -38,7 +38,7 @@ type Postgres struct {
 }
 
 // NewPostgres wraps an open connection pool in a Postgres store.
-// idempotencyTTL is how long a stored order-creation result stays replayable.
+// idempotencyTTL is how long a stored idempotency key stays replayable.
 func NewPostgres(pool *pgxpool.Pool, idempotencyTTL time.Duration) *Postgres {
 	return new(Postgres{pool: pool, queries: db.New(pool), idempotencyTTL: idempotencyTTL})
 }

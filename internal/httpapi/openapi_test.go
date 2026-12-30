@@ -141,6 +141,18 @@ func TestSpec_BodiesMatchHandler(t *testing.T) {
 		},
 		{
 			method: http.MethodPost,
+			path:   "/v1/products/{id}/restock",
+			bodies: []string{
+				`{"quantity":1}`,
+				`{}`,
+				`{"quantity":0}`,
+				`{"quantity":1000000}`,
+				`{"quantity":1000001}`,
+				`{"quantity":1,"stock":1}`,
+			},
+		},
+		{
+			method: http.MethodPost,
 			path:   "/v1/orders",
 			bodies: []string{
 				`{"productId":"0190a5a4-0000-7000-8000-000000000000","quantity":1}`,
@@ -174,10 +186,17 @@ func TestSpec_BodiesMatchHandler(t *testing.T) {
 }
 
 func TestSpec_IdempotencyKeyMatchesHandler(t *testing.T) {
-	params := loadSpec(t).Paths.Value("/v1/orders").Post.Parameters
-	key := params.GetByInAndName(openapi3.ParameterInHeader, headerIdempotencyKey)
-	if key == nil || !key.Required {
-		t.Fatalf("%s must be a required header", headerIdempotencyKey)
+	doc := loadSpec(t)
+	shared := doc.Components.Parameters["IdempotencyKey"]
+	if shared == nil || !shared.Value.Required {
+		t.Fatalf("%s must be a shared, required parameter", headerIdempotencyKey)
+	}
+	key := shared.Value
+	for _, path := range []string{"/v1/orders", "/v1/products/{id}/restock"} {
+		params := doc.Paths.Value(path).Post.Parameters
+		if params.GetByInAndName(openapi3.ParameterInHeader, headerIdempotencyKey) != key {
+			t.Errorf("%s: must take the shared %s parameter", path, headerIdempotencyKey)
+		}
 	}
 
 	longest := strings.Repeat("k", domain.MaxIdempotencyKeyLen)

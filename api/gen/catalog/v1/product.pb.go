@@ -900,6 +900,145 @@ func (b0 DeleteProductResponse_builder) Build() *DeleteProductResponse {
 	return m0
 }
 
+type RestockProductRequest struct {
+	state               protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id       string                 `protobuf:"bytes,1,opt,name=id"`
+	xxx_hidden_Quantity int64                  `protobuf:"varint,2,opt,name=quantity"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *RestockProductRequest) Reset() {
+	*x = RestockProductRequest{}
+	mi := &file_catalog_v1_product_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestockProductRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestockProductRequest) ProtoMessage() {}
+
+func (x *RestockProductRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_catalog_v1_product_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *RestockProductRequest) GetId() string {
+	if x != nil {
+		return x.xxx_hidden_Id
+	}
+	return ""
+}
+
+func (x *RestockProductRequest) GetQuantity() int64 {
+	if x != nil {
+		return x.xxx_hidden_Quantity
+	}
+	return 0
+}
+
+func (x *RestockProductRequest) SetId(v string) {
+	x.xxx_hidden_Id = v
+}
+
+func (x *RestockProductRequest) SetQuantity(v int64) {
+	x.xxx_hidden_Quantity = v
+}
+
+type RestockProductRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Id       string
+	Quantity int64
+}
+
+func (b0 RestockProductRequest_builder) Build() *RestockProductRequest {
+	m0 := &RestockProductRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Id = b.Id
+	x.xxx_hidden_Quantity = b.Quantity
+	return m0
+}
+
+type RestockProductResponse struct {
+	state              protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Product *Product               `protobuf:"bytes,1,opt,name=product"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *RestockProductResponse) Reset() {
+	*x = RestockProductResponse{}
+	mi := &file_catalog_v1_product_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestockProductResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestockProductResponse) ProtoMessage() {}
+
+func (x *RestockProductResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_catalog_v1_product_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *RestockProductResponse) GetProduct() *Product {
+	if x != nil {
+		return x.xxx_hidden_Product
+	}
+	return nil
+}
+
+func (x *RestockProductResponse) SetProduct(v *Product) {
+	x.xxx_hidden_Product = v
+}
+
+func (x *RestockProductResponse) HasProduct() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Product != nil
+}
+
+func (x *RestockProductResponse) ClearProduct() {
+	x.xxx_hidden_Product = nil
+}
+
+type RestockProductResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Product *Product
+}
+
+func (b0 RestockProductResponse_builder) Build() *RestockProductResponse {
+	m0 := &RestockProductResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Product = b.Product
+	return m0
+}
+
 var File_catalog_v1_product_proto protoreflect.FileDescriptor
 
 const file_catalog_v1_product_proto_rawDesc = "" +
@@ -939,32 +1078,40 @@ const file_catalog_v1_product_proto_rawDesc = "" +
 	"\aproduct\x18\x01 \x01(\v2\x13.catalog.v1.ProductR\aproduct\"&\n" +
 	"\x14DeleteProductRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x17\n" +
-	"\x15DeleteProductResponse2\xb2\x03\n" +
+	"\x15DeleteProductResponse\"C\n" +
+	"\x15RestockProductRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
+	"\bquantity\x18\x02 \x01(\x03R\bquantity\"G\n" +
+	"\x16RestockProductResponse\x12-\n" +
+	"\aproduct\x18\x01 \x01(\v2\x13.catalog.v1.ProductR\aproduct2\x8b\x04\n" +
 	"\x0eProductService\x12T\n" +
 	"\rCreateProduct\x12 .catalog.v1.CreateProductRequest\x1a!.catalog.v1.CreateProductResponse\x12K\n" +
 	"\n" +
 	"GetProduct\x12\x1d.catalog.v1.GetProductRequest\x1a\x1e.catalog.v1.GetProductResponse\x12Q\n" +
 	"\fListProducts\x12\x1f.catalog.v1.ListProductsRequest\x1a .catalog.v1.ListProductsResponse\x12T\n" +
 	"\rUpdateProduct\x12 .catalog.v1.UpdateProductRequest\x1a!.catalog.v1.UpdateProductResponse\x12T\n" +
-	"\rDeleteProduct\x12 .catalog.v1.DeleteProductRequest\x1a!.catalog.v1.DeleteProductResponseB\xa4\x01\n" +
+	"\rDeleteProduct\x12 .catalog.v1.DeleteProductRequest\x1a!.catalog.v1.DeleteProductResponse\x12W\n" +
+	"\x0eRestockProduct\x12!.catalog.v1.RestockProductRequest\x1a\".catalog.v1.RestockProductResponseB\xa4\x01\n" +
 	"\x0ecom.catalog.v1B\fProductProtoZ8github.com/alkmc/storefront/api/gen/catalog/v1;catalogv1\xa2\x02\x03CXX\xaa\x02\n" +
 	"Catalog.V1\xca\x02\n" +
 	"Catalog\\V1\xe2\x02\x16Catalog\\V1\\GPBMetadata\xea\x02\vCatalog::V1\x92\x03\x02\b\x02b\beditionsp\xe9\a"
 
-var file_catalog_v1_product_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_catalog_v1_product_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_catalog_v1_product_proto_goTypes = []any{
-	(*Money)(nil),                 // 0: catalog.v1.Money
-	(*Product)(nil),               // 1: catalog.v1.Product
-	(*CreateProductRequest)(nil),  // 2: catalog.v1.CreateProductRequest
-	(*CreateProductResponse)(nil), // 3: catalog.v1.CreateProductResponse
-	(*GetProductRequest)(nil),     // 4: catalog.v1.GetProductRequest
-	(*GetProductResponse)(nil),    // 5: catalog.v1.GetProductResponse
-	(*ListProductsRequest)(nil),   // 6: catalog.v1.ListProductsRequest
-	(*ListProductsResponse)(nil),  // 7: catalog.v1.ListProductsResponse
-	(*UpdateProductRequest)(nil),  // 8: catalog.v1.UpdateProductRequest
-	(*UpdateProductResponse)(nil), // 9: catalog.v1.UpdateProductResponse
-	(*DeleteProductRequest)(nil),  // 10: catalog.v1.DeleteProductRequest
-	(*DeleteProductResponse)(nil), // 11: catalog.v1.DeleteProductResponse
+	(*Money)(nil),                  // 0: catalog.v1.Money
+	(*Product)(nil),                // 1: catalog.v1.Product
+	(*CreateProductRequest)(nil),   // 2: catalog.v1.CreateProductRequest
+	(*CreateProductResponse)(nil),  // 3: catalog.v1.CreateProductResponse
+	(*GetProductRequest)(nil),      // 4: catalog.v1.GetProductRequest
+	(*GetProductResponse)(nil),     // 5: catalog.v1.GetProductResponse
+	(*ListProductsRequest)(nil),    // 6: catalog.v1.ListProductsRequest
+	(*ListProductsResponse)(nil),   // 7: catalog.v1.ListProductsResponse
+	(*UpdateProductRequest)(nil),   // 8: catalog.v1.UpdateProductRequest
+	(*UpdateProductResponse)(nil),  // 9: catalog.v1.UpdateProductResponse
+	(*DeleteProductRequest)(nil),   // 10: catalog.v1.DeleteProductRequest
+	(*DeleteProductResponse)(nil),  // 11: catalog.v1.DeleteProductResponse
+	(*RestockProductRequest)(nil),  // 12: catalog.v1.RestockProductRequest
+	(*RestockProductResponse)(nil), // 13: catalog.v1.RestockProductResponse
 }
 var file_catalog_v1_product_proto_depIdxs = []int32{
 	0,  // 0: catalog.v1.Product.price:type_name -> catalog.v1.Money
@@ -974,21 +1121,24 @@ var file_catalog_v1_product_proto_depIdxs = []int32{
 	1,  // 4: catalog.v1.ListProductsResponse.products:type_name -> catalog.v1.Product
 	0,  // 5: catalog.v1.UpdateProductRequest.price:type_name -> catalog.v1.Money
 	1,  // 6: catalog.v1.UpdateProductResponse.product:type_name -> catalog.v1.Product
-	2,  // 7: catalog.v1.ProductService.CreateProduct:input_type -> catalog.v1.CreateProductRequest
-	4,  // 8: catalog.v1.ProductService.GetProduct:input_type -> catalog.v1.GetProductRequest
-	6,  // 9: catalog.v1.ProductService.ListProducts:input_type -> catalog.v1.ListProductsRequest
-	8,  // 10: catalog.v1.ProductService.UpdateProduct:input_type -> catalog.v1.UpdateProductRequest
-	10, // 11: catalog.v1.ProductService.DeleteProduct:input_type -> catalog.v1.DeleteProductRequest
-	3,  // 12: catalog.v1.ProductService.CreateProduct:output_type -> catalog.v1.CreateProductResponse
-	5,  // 13: catalog.v1.ProductService.GetProduct:output_type -> catalog.v1.GetProductResponse
-	7,  // 14: catalog.v1.ProductService.ListProducts:output_type -> catalog.v1.ListProductsResponse
-	9,  // 15: catalog.v1.ProductService.UpdateProduct:output_type -> catalog.v1.UpdateProductResponse
-	11, // 16: catalog.v1.ProductService.DeleteProduct:output_type -> catalog.v1.DeleteProductResponse
-	12, // [12:17] is the sub-list for method output_type
-	7,  // [7:12] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	1,  // 7: catalog.v1.RestockProductResponse.product:type_name -> catalog.v1.Product
+	2,  // 8: catalog.v1.ProductService.CreateProduct:input_type -> catalog.v1.CreateProductRequest
+	4,  // 9: catalog.v1.ProductService.GetProduct:input_type -> catalog.v1.GetProductRequest
+	6,  // 10: catalog.v1.ProductService.ListProducts:input_type -> catalog.v1.ListProductsRequest
+	8,  // 11: catalog.v1.ProductService.UpdateProduct:input_type -> catalog.v1.UpdateProductRequest
+	10, // 12: catalog.v1.ProductService.DeleteProduct:input_type -> catalog.v1.DeleteProductRequest
+	12, // 13: catalog.v1.ProductService.RestockProduct:input_type -> catalog.v1.RestockProductRequest
+	3,  // 14: catalog.v1.ProductService.CreateProduct:output_type -> catalog.v1.CreateProductResponse
+	5,  // 15: catalog.v1.ProductService.GetProduct:output_type -> catalog.v1.GetProductResponse
+	7,  // 16: catalog.v1.ProductService.ListProducts:output_type -> catalog.v1.ListProductsResponse
+	9,  // 17: catalog.v1.ProductService.UpdateProduct:output_type -> catalog.v1.UpdateProductResponse
+	11, // 18: catalog.v1.ProductService.DeleteProduct:output_type -> catalog.v1.DeleteProductResponse
+	13, // 19: catalog.v1.ProductService.RestockProduct:output_type -> catalog.v1.RestockProductResponse
+	14, // [14:20] is the sub-list for method output_type
+	8,  // [8:14] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_catalog_v1_product_proto_init() }
@@ -1002,7 +1152,7 @@ func file_catalog_v1_product_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_catalog_v1_product_proto_rawDesc), len(file_catalog_v1_product_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

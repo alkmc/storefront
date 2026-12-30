@@ -20,6 +20,7 @@ type (
 		FindAll(context.Context, domain.Cursor, int) (domain.ProductPage, error)
 		Update(context.Context, domain.Product) (domain.Product, error)
 		Delete(context.Context, domain.ProductID) error
+		Restock(context.Context, domain.RestockRequest) (domain.Product, bool, error)
 		CreateOrder(context.Context, domain.OrderRequest) (domain.Order, bool, error)
 		FindOrder(context.Context, domain.UserID, domain.OrderID) (domain.Order, error)
 		FindOrders(context.Context, domain.UserID, domain.Cursor, int) (domain.OrderPage, error)
@@ -40,6 +41,9 @@ type (
 	updateInput struct {
 		Name  string     `json:"name"`
 		Price moneyInput `json:"price"`
+	}
+	restockInput struct {
+		Quantity int64 `json:"quantity"`
 	}
 	createOrderInput struct {
 		ProductID string `json:"productId"`
@@ -188,6 +192,56 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, toProductResponse(updated))
 }
 
+func (h *Handler) Restock(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.callerID(w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if r.ContentLength == 0 {
+		respondError(w, http.StatusBadRequest, msgEmptyBody)
+		return
+	}
+
+	var in restockInput
+	if err := decodeBody(r.Body, &in); err != nil {
+		h.respondDecodeError(w, err)
+		return
+	}
+
+	idem, err := idempotencyFromHeader(r)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := domain.ValidateRestockQuantity(in.Quantity); err != nil {
+		respondError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	p, replayed, err := h.processor.Restock(r.Context(),
+		domain.RestockRequest{
+			UserID:         userID,
+			ProductID:      domain.ProductID(id),
+			Quantity:       in.Quantity,
+			IdempotencyKey: idem,
+		},
+	)
+	if err != nil {
+		h.respondRestockError(w, err, id)
+		return
+	}
+	if replayed {
+		w.Header().Set(headerIdempotencyReplayed, "true")
+	}
+	respond(w, http.StatusOK, toProductResponse(p))
+}
+
 func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.callerID(w, r)
 	if !ok {
@@ -289,6 +343,21 @@ func (h *Handler) ListOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, http.StatusOK, toOrdersPage(page))
+}
+
+// respondRestockError maps a failed restock to its HTTP status and logs unexpected errors.
+func (h *Handler) respondRestockError(w http.ResponseWriter, err error, productID uuid.UUID) {
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		respondError(w, http.StatusNotFound, "product not found")
+	case errors.Is(err, domain.ErrIdempotencyMismatch):
+		respondError(w, http.StatusUnprocessableEntity, msgIdempotencyMismatch)
+	default:
+		h.respondServerError(
+			w, err, "failed to restock product",
+			slog.Any("error", err), slog.String("product_id", productID.String()),
+		)
+	}
 }
 
 // respondOrderError maps a failed order creation to its HTTP status and logs unexpected errors.

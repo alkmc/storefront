@@ -6,7 +6,7 @@ import (
 )
 
 type (
-	// UserID identifies the user who owns an order.
+	// UserID identifies an authenticated user.
 	UserID uuid.UUID
 	// OrderID identifies an order.
 	OrderID uuid.UUID
