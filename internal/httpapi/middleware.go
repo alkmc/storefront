@@ -93,9 +93,12 @@ func chain(h http.Handler, mws ...Middleware) http.Handler {
 func logging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		ctx := r.Context()
 		rec := new(statusRecorder{ResponseWriter: w, status: http.StatusOK})
 		defer func() {
-			slog.Default().Info(
+			slog.Default().LogAttrs(
+				ctx,
+				slog.LevelInfo,
 				"http request",
 				slog.String("method", r.Method),
 				slog.String("path", r.URL.Path),
@@ -184,10 +187,9 @@ func bodyLimit(maxBytes int64) Middleware {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch:
-				http.MaxBytesHandler(next, maxBytes).ServeHTTP(w, r)
-			default:
-				next.ServeHTTP(w, r)
+				r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 			}
+			next.ServeHTTP(w, r)
 		})
 	}
 }

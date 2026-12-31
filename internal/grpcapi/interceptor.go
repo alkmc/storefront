@@ -66,7 +66,9 @@ func logging(log *slog.Logger) grpc.UnaryServerInterceptor {
 	) (any, error) {
 		start := time.Now()
 		resp, err := handler(ctx, req)
-		log.Info(
+		log.LogAttrs(
+			ctx,
+			slog.LevelInfo,
 			"grpc request",
 			slog.String("method", info.FullMethod),
 			slog.String("code", status.Code(err).String()),
