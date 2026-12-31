@@ -65,7 +65,11 @@ kubectl port-forward service/api-server 8080:8080
 
 ## Good to know
 
-* After changing the config, apply `k8s/base` again and run
-  `kubectl rollout restart deployment api-server event-consumer` to pick it up.
-* The `api-server` readiness probe doesn't check PostgreSQL, so pods that are already running keep receiving
-  traffic while the database is down and cached products still load.
+* Kubernetes runs 2 to 3 `api-server` pods, depending on CPU load.
+* Autoscaling needs [metrics-server](https://github.com/kubernetes-sigs/metrics-server) in the cluster.
+* Each `api-server` pod opens up to 11 PostgreSQL connections.
+* Old and new pods overlap during a rollout, so their connections add up.
+* Check `max_connections` before raising `maxReplicas` or `PG_MAX_OPEN_CONNS`.
+* To change the config, apply `k8s/base` again and restart the apps:
+  `kubectl rollout restart deployment api-server event-consumer`.
+* Running `api-server` pods stay ready when PostgreSQL is down, so cached products still load.
