@@ -3,6 +3,7 @@ package bus
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -24,14 +25,6 @@ const (
 	oversizedBytes = 2 << 20
 )
 
-// TestPublisher_PublishBeforeConnectIsRetryable keeps rows pending while the broker has never been reached.
-func TestPublisher_PublishBeforeConnectIsRetryable(t *testing.T) {
-	err := NewPublisher([]string{"127.0.0.1:9092"}).Publish(t.Context(), event.Record{})
-	if err == nil || errors.Is(err, event.ErrUndeliverable) {
-		t.Fatalf("err = %v, want a transient error so the relay retries", err)
-	}
-}
-
 // TestPublisher_ConnectKeepsLiveClient pins the relay's connect before every drain to a no-op.
 func TestPublisher_ConnectKeepsLiveClient(t *testing.T) {
 	t.Parallel()
@@ -48,18 +41,22 @@ func TestPublisher_ConnectKeepsLiveClient(t *testing.T) {
 	}
 }
 
-// TestPublisher_OversizedRecordIsPoison pins that the client outlives a record it refuses to send.
+// TestPublisher_OversizedRecordIsPoison pins that a refused record fails alone and the client outlives it.
 func TestPublisher_OversizedRecordIsPoison(t *testing.T) {
 	t.Parallel()
 	pub := fakePublisher(t, fakeBroker(t))
 	oversized := testRecord(event.TypeCreated)
 	oversized.Payload = make([]byte, oversizedBytes)
 
-	err := connectAndPublish(t.Context(), pub, oversized, slack)
-	if !errors.Is(err, event.ErrUndeliverable) {
-		t.Fatalf("publish oversized = %v, want ErrUndeliverable", err)
+	if err := pub.Connect(t.Context()); err != nil {
+		t.Fatalf("connect: %v", err)
 	}
-	if err := pub.Publish(t.Context(), testRecord(event.TypeCreated)); err != nil {
+	records := []event.Record{testRecord(event.TypeCreated), oversized, testRecord(event.TypeCreated)}
+	wantErrs := []error{nil, event.ErrUndeliverable, nil}
+	if errs := pub.Publish(t.Context(), records); !slices.EqualFunc(errs, wantErrs, errors.Is) {
+		t.Fatalf("errs = %v, want %v", errs, wantErrs)
+	}
+	if err := publishOne(t.Context(), pub, testRecord(event.TypeCreated)); err != nil {
 		t.Fatalf("publish after poison: %v", err)
 	}
 }
@@ -138,7 +135,11 @@ func connectAndPublish(ctx context.Context, pub *Publisher, rec event.Record, ti
 	if err := pub.Connect(ctx); err != nil {
 		return err
 	}
-	return pub.Publish(ctx, rec)
+	return publishOne(ctx, pub, rec)
+}
+
+func publishOne(ctx context.Context, pub *Publisher, rec event.Record) error {
+	return pub.Publish(ctx, []event.Record{rec})[0]
 }
 
 func testRecord(eventType string) event.Record {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/alkmc/storefront/internal/event"
@@ -44,19 +45,20 @@ func (p *Publisher) Connect(ctx context.Context) error {
 	return nil
 }
 
-// Publish fails an oversized record as poison and drops the client on anything else, so Connect starts anew.
-func (p *Publisher) Publish(ctx context.Context, r event.Record) error {
-	if p.client == nil {
-		return errors.New("bus publish: not connected")
+// Publish sends all records at once. The error at index i is for records[i], nil if it was stored.
+func (p *Publisher) Publish(ctx context.Context, records []event.Record) []error {
+	messages := make([]*kgo.Record, len(records))
+	for i, r := range records {
+		messages[i] = toMessage(r)
 	}
-	if err := p.client.ProduceSync(ctx, toMessage(r)).FirstErr(); err != nil {
-		if errors.Is(err, kerr.MessageTooLarge) {
-			return fmt.Errorf("%w: bus publish: %w", event.ErrUndeliverable, err)
-		}
+	errs := make([]error, len(messages))
+	for _, res := range p.client.ProduceSync(ctx, messages...) {
+		errs[slices.Index(messages, res.Record)] = publishError(res.Err)
+	}
+	if slices.ContainsFunc(errs, needsReconnect) {
 		p.Close()
-		return fmt.Errorf("bus publish: %w", err)
 	}
-	return nil
+	return errs
 }
 
 // Close drops the client, so the next Connect redials.
@@ -66,6 +68,22 @@ func (p *Publisher) Close() {
 	}
 	p.client.Close()
 	p.client = nil
+}
+
+// publishError marks an oversized record as poison, which no retry can deliver.
+func publishError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, kerr.MessageTooLarge) {
+		return fmt.Errorf("%w: bus publish: %w", event.ErrUndeliverable, err)
+	}
+	return fmt.Errorf("bus publish: %w", err)
+}
+
+// needsReconnect reports an error that a new Connect may fix, as it also recreates a lost topic.
+func needsReconnect(err error) bool {
+	return err != nil && !errors.Is(err, event.ErrUndeliverable)
 }
 
 // newProducer allows cancellation, which bounds a publish to a hung broker but can duplicate the record.

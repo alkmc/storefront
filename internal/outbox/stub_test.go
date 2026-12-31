@@ -28,7 +28,7 @@ type (
 		counter
 		connects        counter
 		connectFailures int64
-		failAfter       int64
+		failAfter       int
 		connectDeadline time.Time
 		publishDeadline time.Time
 	}
@@ -44,21 +44,19 @@ func (c *counter) callCount() int64 {
 
 func (f *fakeDrainer) DrainBatch(
 	ctx context.Context,
-	publish func(context.Context, event.Record) error,
+	publish func(context.Context, []event.Record) []error,
 ) (int, bool, error) {
 	count, err := f.result(int(f.inc()))
 	if err != nil {
 		return 0, false, err
 	}
 	full := count == testBatchSize
-	published := 0
-	for range count {
-		if err := publish(ctx, event.Record{}); err != nil {
-			return published, full, err
-		}
-		published++
+	if count == 0 {
+		return 0, full, nil
 	}
-	return published, full, nil
+	errs := errors.Join(publish(ctx, make([]event.Record, count))...)
+
+	return count, full, errs
 }
 
 // result returns the outcome scripted for the n-th call, an empty poll once the script runs out.
@@ -77,7 +75,7 @@ type blockingDrainer struct{}
 
 func (blockingDrainer) DrainBatch(
 	ctx context.Context,
-	_ func(context.Context, event.Record) error,
+	_ func(context.Context, []event.Record) []error,
 ) (int, bool, error) {
 	<-ctx.Done()
 	return 0, false, ctx.Err()
@@ -107,13 +105,16 @@ func (p *fakePublisher) Connect(ctx context.Context) error {
 	return nil
 }
 
-func (p *fakePublisher) Publish(ctx context.Context, _ event.Record) error {
-	calls := p.inc()
+func (p *fakePublisher) Publish(ctx context.Context, records []event.Record) []error {
+	p.inc()
 	p.publishDeadline, _ = ctx.Deadline()
-	if p.failAfter > 0 && calls > p.failAfter {
-		return errors.New("publish error")
+	errs := make([]error, len(records))
+	for i := range errs {
+		if p.failAfter > 0 && i >= p.failAfter {
+			errs[i] = errors.New("publish error")
+		}
 	}
-	return nil
+	return errs
 }
 
 func (f *fakeListener) Close() {

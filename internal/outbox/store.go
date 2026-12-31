@@ -51,7 +51,7 @@ func newStore(pool *pgxpool.Pool, cfg Config, log *slog.Logger) *pgStore {
 // The bool reports a full claim, meaning more rows are likely waiting.
 func (s *pgStore) DrainBatch(
 	ctx context.Context,
-	publish func(context.Context, event.Record) error,
+	publish func(context.Context, []event.Record) []error,
 ) (int, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -124,26 +124,30 @@ func claimOutbox(ctx context.Context, q *db.Queries, n int) ([]db.ClaimOutboxRow
 	return rows, nil
 }
 
-// publishBatch publishes rows in order, only a transient failure stops the batch (keeps the tx short).
+// publishBatch publishes all rows at once and splits them by result.
 func publishBatch(
-	ctx context.Context, batch []db.ClaimOutboxRow, publish func(context.Context, event.Record) error,
+	ctx context.Context,
+	batch []db.ClaimOutboxRow,
+	publish func(context.Context, []event.Record) []error,
 ) (sent []int64, failed []failedRow) {
-	for _, row := range batch {
-		rec := event.Record{MessageID: row.MessageID, Type: row.EventType, Payload: row.Payload}
-		if err := publish(ctx, rec); err != nil {
-			failed = append(failed, failedRow{row: row, err: err})
-			if !errors.Is(err, event.ErrUndeliverable) {
-				break
-			}
+	records := make([]event.Record, len(batch))
+	for i, row := range batch {
+		records[i] = event.Record{MessageID: row.MessageID, Type: row.EventType, Payload: row.Payload}
+	}
+	for i, err := range publish(ctx, records) {
+		if err != nil {
+			failed = append(failed, failedRow{row: batch[i], err: err})
 			continue
 		}
-		sent = append(sent, row.ID)
+		sent = append(sent, batch[i].ID)
 	}
 	return sent, failed
 }
 
 // classifyFailures exempts the transient error from the attempt count and returns it.
-func classifyFailures(failed []failedRow, maxAttempts int) (retry, dead []failedRow, transient error) {
+func classifyFailures(
+	failed []failedRow, maxAttempts int,
+) (retry, dead []failedRow, transient error) {
 	for _, f := range failed {
 		switch {
 		case !errors.Is(f.err, event.ErrUndeliverable):

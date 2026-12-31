@@ -33,7 +33,7 @@ func TestPublisher(t *testing.T) {
 	t.Run("writes payload and headers", func(t *testing.T) {
 		pub := connectPublisher(t, b)
 		want := testRecord(event.TypePurchased)
-		if err := pub.Publish(t.Context(), want); err != nil {
+		if err := publishOne(t.Context(), pub, want); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
 

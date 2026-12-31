@@ -265,7 +265,7 @@ func (e *env) connectAndPublish(ctx context.Context, rec event.Record) error {
 	if err := e.pub.Connect(ctx); err != nil {
 		return err
 	}
-	return e.pub.Publish(ctx, rec)
+	return e.pub.Publish(ctx, []event.Record{rec})[0]
 }
 
 // blockProjection holds a table lock, so writes hang the way they do on an unresponsive database.

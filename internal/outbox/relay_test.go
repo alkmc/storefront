@@ -190,11 +190,11 @@ func TestRelay_Run(t *testing.T) {
 
 	t.Run("FullClaimWithErrorBacksOff", func(t *testing.T) {
 		fd := &fakeDrainer{batchSizes: []int{testBatchSize}}
-		pub := &fakePublisher{failAfter: 2} // first 2 succeed, 3rd fails
+		pub := &fakePublisher{failAfter: 2} // first 2 succeed, the rest fail
 		runRelay(t, fd, &fakeListener{}, pub, testConfig(), func(t *testing.T) {
 			synctest.Wait()
 			assertDrainCalls(t, fd, 1)
-			assertPublishCalls(t, pub, 3)
+			assertPublishCalls(t, pub, 1)
 		})
 	})
 

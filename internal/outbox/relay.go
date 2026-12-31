@@ -21,7 +21,7 @@ type (
 	// drainer claims, publishes, and settles a batch of pending rows, reporting whether the claim was full.
 	drainer interface {
 		DrainBatch(ctx context.Context,
-			publish func(context.Context, event.Record) error,
+			publish func(context.Context, []event.Record) []error,
 		) (published int, morePending bool, err error)
 	}
 	// waiter blocks until an outbox wakeup or the poll timeout.
@@ -29,10 +29,10 @@ type (
 		Await(ctx context.Context, timeout time.Duration) error
 		Close()
 	}
-	// publisher connects to the broker and emits single outbox records to it.
+	// publisher connects to the broker and sends it a batch of outbox records, with one result for each.
 	publisher interface {
 		Connect(context.Context) error
-		Publish(context.Context, event.Record) error
+		Publish(context.Context, []event.Record) []error
 	}
 
 	// Config tunes the relay's batching, waiting, and publish behavior.
@@ -124,10 +124,10 @@ func (r *Relay) connectWithTimeout(ctx context.Context) error {
 }
 
 // publishWithTimeout keeps a hung broker from pinning the relay's claim tx.
-func (r *Relay) publishWithTimeout(ctx context.Context, rec event.Record) error {
+func (r *Relay) publishWithTimeout(ctx context.Context, records []event.Record) []error {
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.PublishTimeout)
 	defer cancel()
-	return r.publisher.Publish(ctx, rec)
+	return r.publisher.Publish(ctx, records)
 }
 
 // pause sleeps for the full d unless ctx is canceled.

@@ -30,10 +30,10 @@ func TestOutbox_DrainPublishesAndDeletes(t *testing.T) {
 	seedOutboxRows(t, storage, event.TypeCreated, event.TypeCreated, event.TypeCreated)
 
 	var published []event.Record
-	n, full, err := storage.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
+	n, full, err := storage.DrainBatch(ctx, eachRecord(func(_ context.Context, r event.Record) error {
 		published = append(published, r)
 		return nil
-	})
+	}))
 	if err != nil {
 		t.Fatalf("drain: %v", err)
 	}
@@ -65,15 +65,15 @@ func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
 
 	seedOutboxRows(t, storage, event.TypeCreated, event.TypeCreated)
 
-	// First row publishes, the second hits a "broker down" error: fail-fast.
+	// First row publishes, the second hits a "broker down" error.
 	var calls int
-	n, _, err := storage.DrainBatch(ctx, func(context.Context, event.Record) error {
+	n, _, err := storage.DrainBatch(ctx, eachRecord(func(context.Context, event.Record) error {
 		calls++
 		if calls == 2 {
 			return errors.New("broker down")
 		}
 		return nil
-	})
+	}))
 	if err == nil {
 		t.Fatal("expected joined transient error")
 	}
@@ -93,7 +93,7 @@ func TestOutbox_TransientFailureKeepsRowDue(t *testing.T) {
 		t.Error("transient failure delayed next_attempt_at")
 	}
 
-	n, _, err = storage.DrainBatch(ctx, func(context.Context, event.Record) error { return nil })
+	n, _, err = storage.DrainBatch(ctx, eachRecord(func(context.Context, event.Record) error { return nil }))
 	if err != nil || n != 1 {
 		t.Fatalf("redrain: got n=%d err=%v, want 1 <nil>", n, err)
 	}
@@ -108,14 +108,14 @@ func TestOutbox_DrainFinalizesAfterCancel(t *testing.T) {
 	seedOutboxRows(t, storage, event.TypeCreated, event.TypeCreated, event.TypeCreated)
 
 	var calls int
-	n, _, err := storage.DrainBatch(ctx, func(ctx context.Context, _ event.Record) error {
+	n, _, err := storage.DrainBatch(ctx, eachRecord(func(ctx context.Context, _ event.Record) error {
 		calls++
 		if calls == 1 {
 			cancel()
 			return nil
 		}
 		return ctx.Err()
-	})
+	}))
 	if err == nil {
 		t.Fatal("expected the canceled publish to surface as an error")
 	}
@@ -134,12 +134,12 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 	ctx := t.Context()
 
 	seedOutboxRows(t, storage, event.TypeCreated, event.TypeUpdated)
-	poisonCreated := func(_ context.Context, r event.Record) error {
+	poisonCreated := eachRecord(func(_ context.Context, r event.Record) error {
 		if r.Type == event.TypeCreated {
 			return fmt.Errorf("%w: unroutable", event.ErrUndeliverable)
 		}
 		return nil
-	}
+	})
 
 	// Poison does not stop the batch and costs an attempt with backoff.
 	n, _, err := storage.DrainBatch(ctx, poisonCreated)
@@ -201,10 +201,10 @@ func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var published uuid.UUID
-	n, full, err := storage.DrainBatch(ctx, func(_ context.Context, r event.Record) error {
+	n, full, err := storage.DrainBatch(ctx, eachRecord(func(_ context.Context, r event.Record) error {
 		published = r.MessageID
 		return nil
-	})
+	}))
 	if err != nil || n != 1 {
 		t.Fatalf("drain beside a held claim: got n=%d err=%v, want 1 <nil>", n, err)
 	}
@@ -220,6 +220,19 @@ func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
 func newTestStore(t *testing.T, cfg Config) *pgStore {
 	t.Helper()
 	return newStore(pgtest.MigratedPool(t, pgtest.APIServer), cfg, noLog)
+}
+
+// eachRecord answers a batch by asking publish about its records one by one.
+func eachRecord(
+	publish func(context.Context, event.Record) error,
+) func(context.Context, []event.Record) []error {
+	return func(ctx context.Context, records []event.Record) []error {
+		errs := make([]error, len(records))
+		for i, r := range records {
+			errs[i] = publish(ctx, r)
+		}
+		return errs
+	}
 }
 
 // outboxState returns all outbox rows in id order.
