@@ -23,13 +23,15 @@ const (
 	attemptTimeout = 5 * time.Second
 	minBackoff     = time.Second
 	maxBackoff     = 10 * time.Second
+	// maxBatch spreads the cost of one fetch over many records.
+	maxBatch = 500
 	// leaveTimeout keeps a hung broker from blocking shutdown.
 	leaveTimeout = 5 * time.Second
 )
 
 type (
-	// Handler applies one event, wrapping event.ErrUnprocessable when no retry can succeed.
-	Handler func(context.Context, event.Event) error
+	// Handler applies all events or none, wrapping event.ErrUnprocessable when no retry can succeed.
+	Handler func(context.Context, []event.Event) error
 
 	// Consumer feeds product events to a handler through a Kafka share group.
 	Consumer struct {
@@ -41,7 +43,9 @@ type (
 )
 
 // NewConsumer returns a Consumer that joins the group on Run.
-func NewConsumer(brokers []string, group string, handler Handler, log *slog.Logger) *Consumer {
+func NewConsumer(
+	brokers []string, group string, handler Handler, log *slog.Logger,
+) *Consumer {
 	return new(Consumer{brokers: brokers, group: group, handler: handler, log: log})
 }
 
@@ -59,7 +63,7 @@ func (c *Consumer) Run(ctx context.Context) {
 	}
 }
 
-// consume joins the group and settles records one by one until an error or cancellation.
+// consume joins the group and settles records in batches until an error or cancellation.
 func (c *Consumer) consume(ctx context.Context) error {
 	if err := c.setup(ctx); err != nil {
 		return fmt.Errorf("set up share group: %w", err)
@@ -71,8 +75,7 @@ func (c *Consumer) consume(ctx context.Context) error {
 		kgo.SeedBrokers(c.brokers...),
 		kgo.ConsumeTopics(Topic),
 		kgo.ShareGroup(c.group),
-		kgo.ShareMaxRecords(1),
-		kgo.ShareMaxRecordsStrict(),
+		kgo.ShareMaxRecords(maxBatch),
 		kgo.ShareAckCallback(c.logAckErrors),
 	)
 	if err != nil {
@@ -82,14 +85,15 @@ func (c *Consumer) consume(ctx context.Context) error {
 	c.log.Info("consuming events", slog.String("topic", Topic), slog.String("group", c.group))
 
 	for {
-		fetches := client.PollRecords(ctx, 1)
+		fetches := client.PollRecords(ctx, maxBatch)
 		if err := fetches.Err(); err != nil {
 			return fmt.Errorf("poll: %w", err)
 		}
-		for rec := range fetches.RecordsAll() {
-			if err := c.settle(ctx, rec); err != nil {
-				return err
-			}
+		if fetches.Empty() {
+			continue
+		}
+		if err := c.settle(ctx, client, fetches.Records()); err != nil {
+			return err
 		}
 	}
 }
@@ -114,37 +118,56 @@ func (c *Consumer) setup(ctx context.Context) error {
 	return configureGroup(ctx, client, c.group, deadLetterTopic)
 }
 
-// settle acks the record once its fate is known, while leaving the group releases an unsettled one.
-func (c *Consumer) settle(ctx context.Context, rec *kgo.Record) error {
-	if err := c.process(ctx, rec); err != nil {
-		if !errors.Is(err, event.ErrUnprocessable) {
-			return err
+// settle accepts the whole batch, or goes one by one when some event in it is unprocessable.
+func (c *Consumer) settle(
+	ctx context.Context, client *kgo.Client, records []*kgo.Record,
+) error {
+	if err := c.process(ctx, client, records); err != nil {
+		if errors.Is(err, event.ErrUnprocessable) {
+			return c.settleEach(ctx, client, records)
 		}
-		c.log.Error("event rejected to the dead-letter topic", recordAttrs(rec, err)...)
-		rec.Ack(kgo.AckReject)
-		return nil
+		return err
 	}
-
-	rec.Ack(kgo.AckAccept)
+	client.MarkAcks(kgo.AckAccept, records...)
 	return nil
 }
 
-// process retries under a renewed lock, because a released record returns at once and uses up its deliveries.
-func (c *Consumer) process(ctx context.Context, rec *kgo.Record) error {
-	e, err := event.Decode(rec.Value)
+// settleEach rejects only the unprocessable events to the dead-letter topic.
+func (c *Consumer) settleEach(
+	ctx context.Context, client *kgo.Client, records []*kgo.Record,
+) error {
+	for _, rec := range records {
+		if err := c.process(ctx, client, []*kgo.Record{rec}); err != nil {
+			if !errors.Is(err, event.ErrUnprocessable) {
+				return err
+			}
+			c.log.Error("event rejected to the dead-letter topic", recordAttrs(rec, err)...)
+			rec.Ack(kgo.AckReject)
+			continue
+		}
+		rec.Ack(kgo.AckAccept)
+	}
+	return nil
+}
+
+// process renews every unsettled lock between retries, because a released record uses up its deliveries.
+func (c *Consumer) process(
+	ctx context.Context, client *kgo.Client, records []*kgo.Record,
+) error {
+	events, err := decode(records)
 	if err != nil {
 		return err
 	}
 	for backoff := minBackoff; ; backoff = min(backoff*2, maxBackoff) {
-		if err := c.attempt(ctx, e); err != nil {
+		if err := c.attempt(ctx, events); err != nil {
 			if errors.Is(err, event.ErrUnprocessable) || ctx.Err() != nil {
 				return err
 			}
-			c.log.Error("event processing failed, retrying", recordAttrs(rec, err)...)
+			c.log.Error("processing failed, retrying", slog.Int("events", len(events)), slog.Any("error", err))
 			if err := pause(ctx, backoff); err != nil {
 				return err
 			}
-			rec.Ack(kgo.AckRenew)
+			client.MarkAcks(kgo.AckRenew)
 			continue
 		}
 
@@ -152,11 +175,24 @@ func (c *Consumer) process(ctx context.Context, rec *kgo.Record) error {
 	}
 }
 
-// attempt bounds the handler, so a hung dependency cannot outlast the record's lock.
-func (c *Consumer) attempt(ctx context.Context, e event.Event) error {
+// decode fails on the first record that breaks the event contract.
+func decode(records []*kgo.Record) ([]event.Event, error) {
+	events := make([]event.Event, len(records))
+	for i, rec := range records {
+		e, err := event.Decode(rec.Value)
+		if err != nil {
+			return nil, err
+		}
+		events[i] = e
+	}
+	return events, nil
+}
+
+// attempt bounds the handler, so a hung dependency cannot outlast the records' locks.
+func (c *Consumer) attempt(ctx context.Context, events []event.Event) error {
 	ctx, cancel := context.WithTimeout(ctx, attemptTimeout)
 	defer cancel()
-	return c.handler(ctx, e)
+	return c.handler(ctx, events)
 }
 
 // leave aborts requests a hung broker left unanswered, because Close waits for them even after the timeout.

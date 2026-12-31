@@ -1,4 +1,4 @@
--- name: ApplyEvent :exec
+-- name: ApplyEvents :batchexec
 WITH new_event AS (
     INSERT INTO inventory.processed_events (event_id)
     VALUES (@event_id)

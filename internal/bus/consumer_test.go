@@ -26,33 +26,49 @@ const (
 	deliveryTimeout = 15 * time.Second
 )
 
-// TestConsumer_SettlesRecords pins the ack sent for each handler outcome.
-func TestConsumer_SettlesRecords(t *testing.T) {
+// TestConsumer_SettlesBatch pins the acks sent for the whole batch after each handler outcome.
+func TestConsumer_SettlesBatch(t *testing.T) {
 	t.Parallel()
 	errDown := errors.New("database down")
 	steps := []struct {
-		outcome error
-		wantAck kgo.AckStatus
+		outcome  error
+		wantAcks []kgo.AckStatus
 	}{
-		{outcome: errDown, wantAck: kgo.AckRenew},
-		{outcome: nil, wantAck: kgo.AckAccept},
-		{outcome: event.ErrUnprocessable, wantAck: kgo.AckReject},
+		{outcome: errDown, wantAcks: []kgo.AckStatus{kgo.AckRenew, kgo.AckRenew}},
+		{outcome: nil, wantAcks: []kgo.AckStatus{kgo.AckAccept, kgo.AckAccept}},
 	}
 	broker := fakeBroker(t)
 	acks := watchAcks(broker)
-	publish(t, broker, validPayload(t))
-	publish(t, broker, validPayload(t))
+	publish(t, broker, validPayload(t), validPayload(t))
 
 	outcomes := make(chan error, 1)
 	defer close(outcomes)
-	startConsumer(t, broker, func(context.Context, event.Event) error { return <-outcomes })
+	startConsumer(t, broker, func(context.Context, []event.Event) error { return <-outcomes })
 
-	for i, step := range steps {
-		t.Logf("step %d: waiting for %v", i, step.wantAck)
+	for _, step := range steps {
 		outcomes <- step.outcome
-		if got := receive(t, acks, deliveryTimeout); got != step.wantAck {
-			t.Fatalf("ack %d after outcome %v = %v, want %v", i, step.outcome, got, step.wantAck)
+		if got := receiveAcks(t, acks, len(step.wantAcks)); !slices.Equal(got, step.wantAcks) {
+			t.Fatalf("acks after outcome %v = %v, want %v", step.outcome, got, step.wantAcks)
 		}
+	}
+}
+
+// TestConsumer_RejectsOnlyThePoison pins that one unprocessable event does not take its batch with it.
+func TestConsumer_RejectsOnlyThePoison(t *testing.T) {
+	t.Parallel()
+	broker := fakeBroker(t)
+	acks := watchAcks(broker)
+	poison := event.New(event.TypeCreated, domain.Product{ID: domain.ProductID(uuid.NewV7()), Version: 1})
+	publish(t, broker, validPayload(t), marshal(t, poison), validPayload(t), validPayload(t))
+	startConsumer(t, broker, func(_ context.Context, events []event.Event) error {
+		if slices.ContainsFunc(events, func(e event.Event) bool { return e.EventID == poison.EventID }) {
+			return event.ErrUnprocessable
+		}
+		return nil
+	})
+	want := []kgo.AckStatus{kgo.AckAccept, kgo.AckReject, kgo.AckAccept, kgo.AckAccept}
+	if got := receiveAcks(t, acks, len(want)); !slices.Equal(got, want) {
+		t.Errorf("acks = %v, want %v", got, want)
 	}
 }
 
@@ -62,7 +78,7 @@ func TestConsumer_RejectsUndecodablePayload(t *testing.T) {
 	broker := fakeBroker(t)
 	acks := watchAcks(broker)
 	publish(t, broker, []byte("{"))
-	startConsumer(t, broker, func(context.Context, event.Event) error {
+	startConsumer(t, broker, func(context.Context, []event.Event) error {
 		t.Error("handler called")
 		return nil
 	})
@@ -84,7 +100,7 @@ func TestConsumer_StopsOnHungBroker(t *testing.T) {
 		return req.ResponseKind(), nil, false
 	})
 
-	stop, done := startConsumer(t, broker, func(context.Context, event.Event) error {
+	stop, done := startConsumer(t, broker, func(context.Context, []event.Event) error {
 		return errors.New("database down")
 	})
 	receive(t, hung, deliveryTimeout)
@@ -121,6 +137,16 @@ func receive[T any](t *testing.T, ch <-chan T, timeout time.Duration) T {
 	}
 }
 
+// receiveAcks collects the next n acks.
+func receiveAcks(t *testing.T, acks <-chan kgo.AckStatus, n int) []kgo.AckStatus {
+	t.Helper()
+	got := make([]kgo.AckStatus, n)
+	for i := range got {
+		got[i] = receive(t, acks, deliveryTimeout)
+	}
+	return got
+}
+
 // dropDeadLetterConfig strips the settings the fake broker rejects.
 func dropDeadLetterConfig(broker *kfake.Cluster) {
 	broker.ControlKey(int16(kmsg.IncrementalAlterConfigs),
@@ -137,12 +163,12 @@ func dropDeadLetterConfig(broker *kfake.Cluster) {
 		})
 }
 
-// watchAcks reports each ack, sent on its own or along with the next fetch.
+// watchAcks reports each record's ack in offset order, sent on its own or along with the next fetch.
 func watchAcks(broker *kfake.Cluster) <-chan kgo.AckStatus {
 	acks := make(chan kgo.AckStatus)
-	report := func(statuses []int8) {
-		for _, status := range statuses {
-			acks <- kgo.AckStatus(status)
+	report := func(first, last int64, statuses []int8) {
+		for i := range int(last - first + 1) {
+			acks <- kgo.AckStatus(statuses[min(i, len(statuses)-1)])
 		}
 	}
 	broker.Control(func(req kmsg.Request) (kmsg.Response, error, bool) {
@@ -151,7 +177,7 @@ func watchAcks(broker *kfake.Cluster) <-chan kgo.AckStatus {
 			for _, topic := range r.Topics {
 				for _, partition := range topic.Partitions {
 					for _, batch := range partition.AcknowledgementBatches {
-						report(batch.AcknowledgeTypes)
+						report(batch.FirstOffset, batch.LastOffset, batch.AcknowledgeTypes)
 					}
 				}
 			}
@@ -159,7 +185,7 @@ func watchAcks(broker *kfake.Cluster) <-chan kgo.AckStatus {
 			for _, topic := range r.Topics {
 				for _, partition := range topic.Partitions {
 					for _, batch := range partition.AcknowledgementBatches {
-						report(batch.AcknowledgeTypes)
+						report(batch.FirstOffset, batch.LastOffset, batch.AcknowledgeTypes)
 					}
 				}
 			}
@@ -173,19 +199,30 @@ func watchAcks(broker *kfake.Cluster) <-chan kgo.AckStatus {
 func validPayload(t *testing.T) []byte {
 	t.Helper()
 	product := domain.Product{ID: domain.ProductID(uuid.NewV7()), Version: 1}
-	payload, err := json.Marshal(event.New(event.TypeCreated, product))
+	return marshal(t, event.New(event.TypeCreated, product))
+}
+
+func marshal(t *testing.T, e event.Event) []byte {
+	t.Helper()
+	payload, err := json.Marshal(e)
 	if err != nil {
 		t.Fatalf("marshal event: %v", err)
 	}
 	return payload
 }
 
-// publish writes one record to the product topic.
-func publish(t *testing.T, broker *kfake.Cluster, payload []byte) {
+// publish writes the payloads to the product topic as one batch.
+func publish(t *testing.T, broker *kfake.Cluster, payloads ...[]byte) {
 	t.Helper()
 	pub := fakePublisher(t, broker)
-	rec := event.Record{MessageID: uuid.NewV7(), Type: event.TypeCreated, Payload: payload}
-	if err := connectAndPublish(t.Context(), pub, rec, slack); err != nil {
+	if err := pub.Connect(t.Context()); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	records := make([]event.Record, len(payloads))
+	for i, payload := range payloads {
+		records[i] = event.Record{MessageID: uuid.NewV7(), Type: event.TypeCreated, Payload: payload}
+	}
+	if err := errors.Join(pub.Publish(t.Context(), records)...); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 }

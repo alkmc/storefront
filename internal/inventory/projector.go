@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/alkmc/storefront/internal/event"
@@ -29,23 +30,35 @@ func NewProjector(pool *pgxpool.Pool) *Projector {
 	return new(Projector{queries: db.New(pool)})
 }
 
-// Apply records the event id and updates the projection in one statement, so both commit or neither does.
-func (p *Projector) Apply(ctx context.Context, e event.Event) error {
-	if err := p.queries.ApplyEvent(ctx,
-		db.ApplyEventParams{
+// Apply records event ids and updates the projection in one transaction, so all events apply or none does.
+func (p *Projector) Apply(ctx context.Context, events []event.Event) error {
+	batch := p.queries.ApplyEvents(ctx, applyParams(events))
+	if err := batch.Close(); err != nil {
+		if isDataError(err) {
+			return fmt.Errorf("%w: apply events: %w", event.ErrUnprocessable, err)
+		}
+		return fmt.Errorf("apply events: %w", err)
+	}
+	return nil
+}
+
+// applyParams orders events by product, so consumers that lock the same rows do not deadlock.
+func applyParams(events []event.Event) []db.ApplyEventsParams {
+	params := make([]db.ApplyEventsParams, len(events))
+	for i, e := range events {
+		params[i] = db.ApplyEventsParams{
 			EventID:   e.EventID,
 			ProductID: e.ProductID,
 			Version:   e.Version,
 			Stock:     e.Stock,
 			Quantity:  e.Quantity,
 			Deleted:   e.Type == event.TypeDeleted,
-		}); err != nil {
-		if isDataError(err) {
-			return fmt.Errorf("%w: apply event: %w", event.ErrUnprocessable, err)
 		}
-		return fmt.Errorf("apply event: %w", err)
 	}
-	return nil
+	slices.SortFunc(params, func(a, b db.ApplyEventsParams) int {
+		return a.ProductID.Compare(b.ProductID)
+	})
+	return params
 }
 
 // isDataError reports a failure that no retry can fix.

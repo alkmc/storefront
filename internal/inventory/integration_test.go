@@ -88,7 +88,7 @@ func TestProjector_Apply(t *testing.T) {
 	}
 	for _, s := range steps {
 		t.Run(s.name, func(t *testing.T) {
-			if err := p.Apply(t.Context(), s.event); err != nil {
+			if err := p.Apply(t.Context(), []event.Event{s.event}); err != nil {
 				t.Fatalf("apply: %v", err)
 			}
 			if got := projection(t, pool, uuid.UUID(id)); got != s.want {
@@ -99,15 +99,49 @@ func TestProjector_Apply(t *testing.T) {
 
 	t.Run("failed event stays unprocessed", func(t *testing.T) {
 		e := purchase(7, 0, math.MaxInt64)
-		if err := p.Apply(t.Context(), e); !errors.Is(err, event.ErrUnprocessable) {
+		if err := p.Apply(t.Context(), []event.Event{e}); !errors.Is(err, event.ErrUnprocessable) {
 			t.Fatalf("err = %v, want ErrUnprocessable", err)
 		}
 		e.Quantity = 1
-		if err := p.Apply(t.Context(), e); err != nil {
+		if err := p.Apply(t.Context(), []event.Event{e}); err != nil {
 			t.Fatalf("apply the corrected event: %v", err)
 		}
 		if got, want := projection(t, pool, e.ProductID), (row{Version: 7, Sold: 7}); got != want {
 			t.Errorf("projection = %+v, want %+v", got, want)
+		}
+	})
+}
+
+func TestProjector_ApplyBatch(t *testing.T) {
+	t.Parallel()
+	pool := pgtest.MigratedPool(t, pgtest.EventConsumer)
+	p := NewProjector(pool)
+	id := domain.ProductID(uuid.NewV7())
+	other := testPurchase()
+	first := event.NewPurchased(domain.Product{ID: id, Version: 2, Stock: 8}, 2)
+	second := event.NewPurchased(domain.Product{ID: id, Version: 3, Stock: 7}, 1)
+
+	t.Run("one bad event applies none", func(t *testing.T) {
+		bad := testPurchase()
+		bad.Stock = -1
+		err := p.Apply(t.Context(), []event.Event{first, bad, other})
+		if !errors.Is(err, event.ErrUnprocessable) {
+			t.Fatalf("err = %v, want ErrUnprocessable", err)
+		}
+		if got := projection(t, pool, first.ProductID); got != (row{}) {
+			t.Errorf("projection = %+v, want none", got)
+		}
+	})
+
+	t.Run("repeated event counts once", func(t *testing.T) {
+		if err := p.Apply(t.Context(), []event.Event{second, first, other, first}); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		if got, want := projection(t, pool, first.ProductID), (row{Version: 3, Stock: 7, Sold: 3}); got != want {
+			t.Errorf("projection = %+v, want %+v", got, want)
+		}
+		if got, want := projection(t, pool, other.ProductID), (row{Version: 1, Stock: 5, Sold: 2}); got != want {
+			t.Errorf("other product = %+v, want %+v", got, want)
 		}
 	})
 }
@@ -191,8 +225,8 @@ func (e *env) crashAfterApply(t *testing.T) {
 	t.Helper()
 	ctx, crash := context.WithCancel(t.Context())
 	defer crash()
-	e.consumer(func(ctx context.Context, ev event.Event) error {
-		if err := NewProjector(e.pool).Apply(ctx, ev); err != nil {
+	e.consumer(func(ctx context.Context, events []event.Event) error {
+		if err := NewProjector(e.pool).Apply(ctx, events); err != nil {
 			t.Errorf("apply before the crash: %v", err)
 		}
 		crash()
@@ -207,13 +241,15 @@ func (e *env) startConsumer(t *testing.T) (applied <-chan uuid.UUID) {
 	ids, done := make(chan uuid.UUID), make(chan struct{})
 	go func() {
 		defer close(done)
-		e.consumer(func(ctx context.Context, ev event.Event) error {
-			if err := NewProjector(e.pool).Apply(ctx, ev); err != nil {
+		e.consumer(func(ctx context.Context, events []event.Event) error {
+			if err := NewProjector(e.pool).Apply(ctx, events); err != nil {
 				return err
 			}
-			select {
-			case ids <- ev.EventID:
-			case <-ctx.Done():
+			for _, ev := range events {
+				select {
+				case ids <- ev.EventID:
+				case <-ctx.Done():
+				}
 			}
 			return nil
 		}).Run(ctx)
