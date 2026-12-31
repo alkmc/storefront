@@ -93,16 +93,24 @@ func (s *pgStore) DrainBatch(
 	return len(sent), full, transientErr
 }
 
-// Insert stores one pending event and wakes the relay once the caller's tx commits.
+// Insert stores one pending event in the caller's tx.
 func Insert(ctx context.Context, tx pgx.Tx, e event.Event) error {
 	payload, err := json.Marshal(e)
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
 	}
 	if err := db.New(tx).InsertOutbox(ctx, db.InsertOutboxParams{
-		MessageID: e.EventID, EventType: e.Type, Payload: payload, Channel: Channel,
+		MessageID: e.EventID, EventType: e.Type, Payload: payload,
 	}); err != nil {
 		return fmt.Errorf("insert outbox: %w", err)
+	}
+	return nil
+}
+
+// Notify wakes the relay. Call it after the commit, as a NOTIFY inside a tx makes such commits wait in line.
+func Notify(ctx context.Context, conn db.DBTX) error {
+	if err := db.New(conn).NotifyOutbox(ctx, Channel); err != nil {
+		return fmt.Errorf("notify outbox: %w", err)
 	}
 	return nil
 }

@@ -1,8 +1,8 @@
 -- name: InsertOutbox :exec
-WITH inserted AS (
-    INSERT INTO outbox (message_id, event_type, payload)
-    VALUES (@message_id, @event_type, @payload)
-)
+INSERT INTO outbox (message_id, event_type, payload)
+VALUES (@message_id, @event_type, @payload);
+
+-- name: NotifyOutbox :exec
 SELECT pg_notify(@channel::text, '');
 
 -- name: ClaimOutbox :many

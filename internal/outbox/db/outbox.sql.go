@@ -108,26 +108,26 @@ func (q *Queries) InsertDeadOutbox(ctx context.Context, arg InsertDeadOutboxPara
 }
 
 const insertOutbox = `-- name: InsertOutbox :exec
-WITH inserted AS (
-    INSERT INTO outbox (message_id, event_type, payload)
-    VALUES ($1, $2, $3)
-)
-SELECT pg_notify($4::text, '')
+INSERT INTO outbox (message_id, event_type, payload)
+VALUES ($1, $2, $3)
 `
 
 type InsertOutboxParams struct {
 	MessageID uuid.UUID
 	EventType string
 	Payload   []byte
-	Channel   string
 }
 
 func (q *Queries) InsertOutbox(ctx context.Context, arg InsertOutboxParams) error {
-	_, err := q.db.Exec(ctx, insertOutbox,
-		arg.MessageID,
-		arg.EventType,
-		arg.Payload,
-		arg.Channel,
-	)
+	_, err := q.db.Exec(ctx, insertOutbox, arg.MessageID, arg.EventType, arg.Payload)
+	return err
+}
+
+const notifyOutbox = `-- name: NotifyOutbox :exec
+SELECT pg_notify($1::text, '')
+`
+
+func (q *Queries) NotifyOutbox(ctx context.Context, channel string) error {
+	_, err := q.db.Exec(ctx, notifyOutbox, channel)
 	return err
 }
