@@ -24,11 +24,6 @@ type (
 			publish func(context.Context, []event.Record) []error,
 		) (published int, morePending bool, err error)
 	}
-	// waiter blocks until an outbox wakeup or the poll timeout.
-	waiter interface {
-		Await(ctx context.Context, timeout time.Duration) error
-		Close()
-	}
 	// publisher connects to the broker and sends it a batch of outbox records, with one result for each.
 	publisher interface {
 		Connect(context.Context) error
@@ -42,10 +37,9 @@ type (
 		PublishTimeout time.Duration
 		MaxAttempts    int
 	}
-	// Relay drains the outbox to the publisher, woken by NOTIFY with a poll fallback.
+	// Relay polls the outbox and drains it to the publisher.
 	Relay struct {
 		store     drainer
-		listener  waiter
 		publisher publisher
 		cfg       Config
 		log       *slog.Logger
@@ -53,11 +47,11 @@ type (
 )
 
 // New returns a Relay that drains the pool's outbox per the given config.
-func New(pool *pgxpool.Pool, listener waiter, pub publisher, cfg Config, log *slog.Logger,
+func New(
+	pool *pgxpool.Pool, pub publisher, cfg Config, log *slog.Logger,
 ) *Relay {
 	return new(Relay{
 		store:     newStore(pool, cfg, log),
-		listener:  listener,
 		publisher: pub,
 		cfg:       cfg,
 		log:       log,
@@ -65,47 +59,27 @@ func New(pool *pgxpool.Pool, listener waiter, pub publisher, cfg Config, log *sl
 }
 
 // Run drains the outbox until ctx is canceled, backing off when draining fails.
-// It owns the listener and closes it on return.
 func (r *Relay) Run(ctx context.Context) error {
-	defer r.listener.Close()
-
 	backoff := minBackoff
 	for {
-		published, full, err := r.drain(ctx)
+		published, morePending, err := r.drain(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
 
-		switch {
-		case err != nil:
+		if err != nil {
 			r.log.Error("outbox drain failed",
 				slog.Int("published", published), slog.Any("error", err))
-			// Sleep through NOTIFYs while backing off, or steady writes would set the retry pace.
-			if err := pause(ctx, backoff); err != nil {
-				return nil
-			}
+			pause(ctx, backoff)
 			backoff = min(backoff*2, maxBackoff)
 			continue
-		case !full:
-			// A full claim usually means more rows are waiting.
-			if err := r.wait(ctx); err != nil {
-				return nil
-			}
 		}
-		backoff = minBackoff
-	}
-}
 
-// wait blocks on a NOTIFY wakeup, falling back to a plain sleep when waiting fails.
-func (r *Relay) wait(ctx context.Context) error {
-	if err := r.listener.Await(ctx, r.cfg.PollInterval); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		backoff = minBackoff
+		if !morePending {
+			pause(ctx, r.cfg.PollInterval)
 		}
-		r.log.Error("outbox wakeup failed", slog.Any("error", err))
-		return pause(ctx, r.cfg.PollInterval)
 	}
-	return ctx.Err()
 }
 
 // drain connects first, so no claim tx waits on a dial.
@@ -130,12 +104,10 @@ func (r *Relay) publishWithTimeout(ctx context.Context, records []event.Record) 
 	return r.publisher.Publish(ctx, records)
 }
 
-// pause sleeps for the full d unless ctx is canceled.
-func pause(ctx context.Context, d time.Duration) error {
+// pause sleeps for d and returns early when ctx is canceled.
+func pause(ctx context.Context, d time.Duration) {
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
 	case <-time.After(d):
-		return nil
 	}
 }

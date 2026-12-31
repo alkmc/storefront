@@ -2,9 +2,6 @@
 INSERT INTO outbox (message_id, event_type, payload)
 VALUES (@message_id, @event_type, @payload);
 
--- name: NotifyOutbox :exec
-SELECT pg_notify(@channel::text, '');
-
 -- name: ClaimOutbox :many
 SELECT id, message_id, event_type, payload, attempts, created_at
 FROM outbox

@@ -122,12 +122,3 @@ func (q *Queries) InsertOutbox(ctx context.Context, arg InsertOutboxParams) erro
 	_, err := q.db.Exec(ctx, insertOutbox, arg.MessageID, arg.EventType, arg.Payload)
 	return err
 }
-
-const notifyOutbox = `-- name: NotifyOutbox :exec
-SELECT pg_notify($1::text, '')
-`
-
-func (q *Queries) NotifyOutbox(ctx context.Context, channel string) error {
-	_, err := q.db.Exec(ctx, notifyOutbox, channel)
-	return err
-}

@@ -27,49 +27,10 @@ func TestRelay_Run(t *testing.T) {
 	t.Run("StandardPolling", func(t *testing.T) {
 		fd := &fakeDrainer{batchSizes: []int{0, 0}}
 		cfg := testConfig()
-		runRelay(t, fd, &fakeListener{}, &fakePublisher{}, cfg, func(t *testing.T) {
+		runRelay(t, fd, &fakePublisher{}, cfg, func(t *testing.T) {
 			synctest.Wait()
 			assertDrainCalls(t, fd, 1)
 
-			synctest.Sleep(cfg.PollInterval)
-			assertDrainCalls(t, fd, 2)
-		})
-	})
-
-	t.Run("FullBatch", func(t *testing.T) {
-		fd := &fakeDrainer{batchSizes: []int{testBatchSize, testBatchSize, 0}}
-		runRelay(t, fd, &fakeListener{}, &fakePublisher{}, testConfig(), func(t *testing.T) {
-			// Full batches re-drain immediately: all 3 land before settle, no sleep.
-			synctest.Wait()
-			assertDrainCalls(t, fd, 3)
-		})
-	})
-
-	t.Run("Wakeup", func(t *testing.T) {
-		fd := &fakeDrainer{batchSizes: []int{0, 0}}
-		fl := &fakeListener{}
-		cfg := testConfig()
-		runRelay(t, fd, fl, &fakePublisher{}, cfg, func(t *testing.T) {
-			synctest.Wait()
-			assertDrainCalls(t, fd, 1)
-
-			// A NOTIFY mid-wait re-drains well before the poll tick.
-			synctest.Sleep(cfg.PollInterval / 4)
-			fl.wake <- struct{}{}
-			synctest.Wait()
-			assertDrainCalls(t, fd, 2)
-		})
-	})
-
-	t.Run("WakeupErrorFallsBackToSleep", func(t *testing.T) {
-		fd := &fakeDrainer{}
-		fl := &fakeListener{failures: 1}
-		cfg := testConfig()
-		runRelay(t, fd, fl, &fakePublisher{}, cfg, func(t *testing.T) {
-			synctest.Wait()
-			assertDrainCalls(t, fd, 1)
-
-			// The broken wait does not hot-loop: the next drain still lands one tick later.
 			synctest.Sleep(cfg.PollInterval - epsilon)
 			assertDrainCalls(t, fd, 1)
 			synctest.Sleep(epsilon)
@@ -77,10 +38,19 @@ func TestRelay_Run(t *testing.T) {
 		})
 	})
 
+	t.Run("FullBatch", func(t *testing.T) {
+		fd := &fakeDrainer{batchSizes: []int{testBatchSize, testBatchSize, 0}}
+		runRelay(t, fd, &fakePublisher{}, testConfig(), func(t *testing.T) {
+			// Full batches re-drain immediately: all 3 land before settle, no sleep.
+			synctest.Wait()
+			assertDrainCalls(t, fd, 3)
+		})
+	})
+
 	t.Run("ExponentialBackoff", func(t *testing.T) {
 		fd := &fakeDrainer{errs: []error{errDrain, errDrain, nil, errDrain}}
 		cfg := testConfig()
-		runRelay(t, fd, &fakeListener{}, &fakePublisher{}, cfg, func(t *testing.T) {
+		runRelay(t, fd, &fakePublisher{}, cfg, func(t *testing.T) {
 			synctest.Wait()
 			assertDrainCalls(t, fd, 1)
 
@@ -105,7 +75,7 @@ func TestRelay_Run(t *testing.T) {
 	t.Run("BackoffCap", func(t *testing.T) {
 		fd := &fakeDrainer{errs: slices.Repeat([]error{errDrain}, 6)}
 		cfg := testConfig()
-		runRelay(t, fd, &fakeListener{}, &fakePublisher{}, cfg, func(t *testing.T) {
+		runRelay(t, fd, &fakePublisher{}, cfg, func(t *testing.T) {
 			// 1st poll (fail) -> wait 1s
 			synctest.Wait()
 			// 2nd poll (fail) -> wait 2s
@@ -130,30 +100,11 @@ func TestRelay_Run(t *testing.T) {
 		})
 	})
 
-	t.Run("BackoffIgnoresWakeup", func(t *testing.T) {
-		fd := &fakeDrainer{errs: []error{errDrain}}
-		fl := &fakeListener{}
-		cfg := testConfig()
-		runRelay(t, fd, fl, &fakePublisher{}, cfg, func(t *testing.T) {
-			synctest.Wait()
-			assertDrainCalls(t, fd, 1)
-
-			// The failed drain backs off on a plain timer and never touches the NOTIFY listener.
-			synctest.Sleep(minBackoff - epsilon)
-			if got := fl.callCount(); got != 0 {
-				t.Errorf("Await calls during backoff = %d, want 0", got)
-			}
-			assertDrainCalls(t, fd, 1)
-			synctest.Sleep(epsilon)
-			assertDrainCalls(t, fd, 2)
-		})
-	})
-
 	t.Run("ConnectBackoff", func(t *testing.T) {
 		fd := &fakeDrainer{}
 		pub := &fakePublisher{connectFailures: 2}
 		cfg := testConfig()
-		runRelay(t, fd, &fakeListener{}, pub, cfg, func(t *testing.T) {
+		runRelay(t, fd, pub, cfg, func(t *testing.T) {
 			synctest.Wait()
 			assertConnectCalls(t, pub, 1)
 			assertDrainCalls(t, fd, 0)
@@ -175,7 +126,7 @@ func TestRelay_Run(t *testing.T) {
 		fd := &fakeDrainer{batchSizes: []int{1}}
 		pub := &fakePublisher{}
 		cfg := testConfig()
-		runRelay(t, fd, &fakeListener{}, pub, cfg, func(t *testing.T) {
+		runRelay(t, fd, pub, cfg, func(t *testing.T) {
 			want := time.Now().Add(cfg.PublishTimeout)
 			synctest.Wait()
 
@@ -191,7 +142,7 @@ func TestRelay_Run(t *testing.T) {
 	t.Run("FullClaimWithErrorBacksOff", func(t *testing.T) {
 		fd := &fakeDrainer{batchSizes: []int{testBatchSize}}
 		pub := &fakePublisher{failAfter: 2} // first 2 succeed, the rest fail
-		runRelay(t, fd, &fakeListener{}, pub, testConfig(), func(t *testing.T) {
+		runRelay(t, fd, pub, testConfig(), func(t *testing.T) {
 			synctest.Wait()
 			assertDrainCalls(t, fd, 1)
 			assertPublishCalls(t, pub, 1)
@@ -209,8 +160,7 @@ func TestRelay_Run(t *testing.T) {
 
 			done := make(chan error, 1)
 
-			fl := &fakeListener{wake: make(chan struct{})}
-			r := testRelay(fd, fl, &fakePublisher{}, cfg, noLog)
+			r := testRelay(fd, &fakePublisher{}, cfg, noLog)
 			go func() {
 				done <- r.Run(ctx)
 			}()
@@ -228,10 +178,6 @@ func TestRelay_Run(t *testing.T) {
 			case <-time.After(1 * time.Second):
 				t.Fatal("relay did not shut down within 1s")
 			}
-
-			if got := fl.closes.callCount(); got != 1 {
-				t.Errorf("listener Close calls on shutdown = %d, want 1", got)
-			}
 		})
 	})
 
@@ -242,7 +188,7 @@ func TestRelay_Run(t *testing.T) {
 
 			var logs bytes.Buffer
 			log := slog.New(slog.NewTextHandler(&logs, nil))
-			r := testRelay(blockingDrainer{}, &fakeListener{}, &fakePublisher{}, testConfig(), log)
+			r := testRelay(blockingDrainer{}, &fakePublisher{}, testConfig(), log)
 			if err := r.Run(ctx); err != nil {
 				t.Errorf("run = %v, want nil on shutdown", err)
 			}
@@ -258,21 +204,21 @@ func testConfig() Config {
 }
 
 // testRelay builds a Relay on a fake store, which New does not accept.
-func testRelay(store drainer, listener waiter, pub publisher, cfg Config, log *slog.Logger) *Relay {
-	return new(Relay{store: store, listener: listener, publisher: pub, cfg: cfg, log: log})
+func testRelay(
+	store drainer, pub publisher, cfg Config, log *slog.Logger,
+) *Relay {
+	return new(Relay{store: store, publisher: pub, cfg: cfg, log: log})
 }
 
 // runRelay runs body in a synctest bubble with a started relay and a cancelable ctx.
 func runRelay(
-	t *testing.T, fd *fakeDrainer, fl *fakeListener, pub *fakePublisher, cfg Config, body func(*testing.T),
+	t *testing.T, fd *fakeDrainer, pub *fakePublisher, cfg Config, body func(*testing.T),
 ) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		// A select on a channel made outside the bubble is not durably blocking and hangs synctest.Wait.
-		fl.wake = make(chan struct{})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		r := testRelay(fd, fl, pub, cfg, noLog)
+		r := testRelay(fd, pub, cfg, noLog)
 		go func() { _ = r.Run(ctx) }()
 		body(t)
 	})

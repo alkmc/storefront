@@ -14,13 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const (
-	// Channel is the LISTEN/NOTIFY channel that wakes the outbox relay.
-	Channel = "outbox_wakeup"
-
-	// finalizeTimeout lets a stopping relay still record what it published.
-	finalizeTimeout = 5 * time.Second
-)
+// finalizeTimeout lets a stopping relay still record what it published.
+const finalizeTimeout = 5 * time.Second
 
 // failedRow pairs a row with the publish error that prevented its delivery.
 type failedRow struct {
@@ -103,14 +98,6 @@ func Insert(ctx context.Context, tx pgx.Tx, e event.Event) error {
 		MessageID: e.EventID, EventType: e.Type, Payload: payload,
 	}); err != nil {
 		return fmt.Errorf("insert outbox: %w", err)
-	}
-	return nil
-}
-
-// Notify wakes the relay. Call it after the commit, as a NOTIFY inside a tx makes such commits wait in line.
-func Notify(ctx context.Context, conn db.DBTX) error {
-	if err := db.New(conn).NotifyOutbox(ctx, Channel); err != nil {
-		return fmt.Errorf("notify outbox: %w", err)
 	}
 	return nil
 }

@@ -18,12 +18,6 @@ type (
 		batchSizes []int
 		errs       []error
 	}
-	fakeListener struct {
-		counter
-		wake     chan struct{}
-		failures int64
-		closes   counter
-	}
 	fakePublisher struct {
 		counter
 		connects        counter
@@ -81,22 +75,6 @@ func (blockingDrainer) DrainBatch(
 	return 0, false, ctx.Err()
 }
 
-// Await mimics the store listener: a wake signal or the timeout ends the wait.
-func (f *fakeListener) Await(ctx context.Context, timeout time.Duration) error {
-	if f.inc() <= f.failures {
-		return errors.New("listen error")
-	}
-
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-f.wake:
-		return nil
-	case <-time.After(timeout):
-		return nil
-	}
-}
-
 func (p *fakePublisher) Connect(ctx context.Context) error {
 	p.connectDeadline, _ = ctx.Deadline()
 	if p.connects.inc() <= p.connectFailures {
@@ -115,8 +93,4 @@ func (p *fakePublisher) Publish(ctx context.Context, records []event.Record) []e
 		}
 	}
 	return errs
-}
-
-func (f *fakeListener) Close() {
-	f.closes.inc()
 }

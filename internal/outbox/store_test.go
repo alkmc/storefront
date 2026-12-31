@@ -13,6 +13,7 @@ import (
 
 	"github.com/alkmc/storefront/internal/event"
 	"github.com/alkmc/storefront/internal/outbox/db"
+	"github.com/alkmc/storefront/internal/pg"
 	"github.com/alkmc/storefront/internal/pg/pgtest"
 )
 
@@ -213,6 +214,29 @@ func TestOutbox_DrainSkipsLockedRows(t *testing.T) {
 	}
 	if !full {
 		t.Error("a full batch was reported as partial")
+	}
+}
+
+// TestOutbox_DrainUsesOneConnection fails at the deadline once a drain needs a second connection.
+func TestOutbox_DrainUsesOneConnection(t *testing.T) {
+	storage := newTestStore(t, Config{BatchSize: 10, MaxAttempts: 3})
+	seedOutboxRows(t, storage, event.TypeCreated, event.TypeCreated)
+
+	cfg := pg.Config{DSN: storage.pool.Config().ConnString(), MaxConns: 1}
+	pool, err := pg.Open(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("open the relay pool: %v", err)
+	}
+	defer pool.Close()
+	relay := newStore(pool, storage.cfg, noLog)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	publish := eachRecord(func(context.Context, event.Record) error { return nil })
+	n, _, err := relay.DrainBatch(ctx, publish)
+	if err != nil || n != 2 {
+		t.Fatalf("drain on one connection: got n=%d err=%v, want 2 <nil>", n, err)
 	}
 }
 

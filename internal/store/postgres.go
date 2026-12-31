@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/alkmc/storefront/internal/domain"
-	"github.com/alkmc/storefront/internal/outbox"
 	"github.com/alkmc/storefront/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -48,19 +47,12 @@ func (pg *Postgres) Ping(ctx context.Context) error {
 	return pg.pool.Ping(ctx)
 }
 
-// withTx runs fn in a transaction and maps its error.
-// A failed relay wakeup is left to polling.
+// withTx runs fn in a transaction and maps the error of every step, the commit included.
 func (pg *Postgres) withTx(
 	ctx context.Context,
 	fn func(pgx.Tx, *db.Queries) error,
 ) error {
-	conn, err := pg.pool.Acquire(ctx)
-	if err != nil {
-		return mapDBError(err)
-	}
-	defer conn.Release()
-
-	tx, err := conn.Begin(ctx)
+	tx, err := pg.pool.Begin(ctx)
 	if err != nil {
 		return mapDBError(err)
 	}
@@ -76,9 +68,6 @@ func (pg *Postgres) withTx(
 	if err := tx.Commit(commitCtx); err != nil {
 		return mapDBError(err)
 	}
-
-	_ = outbox.Notify(commitCtx, conn)
-
 	return nil
 }
 

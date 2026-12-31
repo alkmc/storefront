@@ -20,6 +20,7 @@ import (
 	"github.com/alkmc/storefront/internal/service"
 	"github.com/alkmc/storefront/internal/store"
 	"github.com/alkmc/storefront/postgres/migrations"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/valkey-io/valkey-go"
 	"golang.org/x/sync/errgroup"
 )
@@ -67,6 +68,12 @@ func run() error {
 		logger.Info("connection to db closed")
 	}()
 
+	relayPool, err := openRelayPool(ctx, cfg.Postgres)
+	if err != nil {
+		return err
+	}
+	defer relayPool.Close()
+
 	client, err := openValkey(cfg.Valkey, logger)
 	if err != nil {
 		return err
@@ -88,8 +95,7 @@ func run() error {
 	svc := service.NewService(storage, vCache, cfg.Service.LoadTimeout, logger)
 	ih := httpapi.NewInternalHandler(storage)
 
-	listener := pg.NewListener(pool, outbox.Channel)
-	relay := outbox.New(pool, listener, pub, outbox.Config{
+	relay := outbox.New(relayPool, pub, outbox.Config{
 		BatchSize:      cfg.Outbox.BatchSize,
 		PollInterval:   cfg.Outbox.PollInterval,
 		PublishTimeout: cfg.Outbox.PublishTimeout,
@@ -182,6 +188,15 @@ func newAPIServer(
 		},
 		l,
 	), nil
+}
+
+// openRelayPool gives the relay a connection of its own, so busy request handlers can't starve it.
+func openRelayPool(ctx context.Context, cfg config.Postgres) (*pgxpool.Pool, error) {
+	return pg.Open(ctx, pg.Config{
+		DSN:             cfg.DSN(),
+		MaxConns:        1,
+		MaxConnLifetime: cfg.ConnMaxLifetime,
+	})
 }
 
 // openValkey keeps Valkey optional for startup and reads.

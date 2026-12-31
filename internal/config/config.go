@@ -85,7 +85,7 @@ type (
 	}
 	Outbox struct {
 		BatchSize      int           `env:"OUTBOX_BATCH_SIZE" envDefault:"25"`
-		PollInterval   time.Duration `env:"OUTBOX_POLL_INTERVAL" envDefault:"5s"`
+		PollInterval   time.Duration `env:"OUTBOX_POLL_INTERVAL" envDefault:"1s"`
 		PublishTimeout time.Duration `env:"OUTBOX_PUBLISH_TIMEOUT" envDefault:"2s"`
 		MaxAttempts    int           `env:"OUTBOX_MAX_ATTEMPTS" envDefault:"10"`
 	}
