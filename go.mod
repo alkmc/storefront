@@ -17,7 +17,7 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/valkey v0.45.0
 	github.com/twmb/franz-go v1.22.5
 	github.com/twmb/franz-go/pkg/kadm v1.20.1
-	github.com/twmb/franz-go/pkg/kfake v0.0.0-20261230042621-4e72c09958f5
+	github.com/twmb/franz-go/pkg/kfake v0.0.0-20261231053241-b6f40ecbbee8
 	github.com/twmb/franz-go/pkg/kmsg v1.15.3
 	github.com/valkey-io/valkey-go v1.0.81
 	golang.org/x/sync v0.25.0

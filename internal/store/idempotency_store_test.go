@@ -79,7 +79,7 @@ func TestPostgres_CreateOrder_IdempotencyMismatch(t *testing.T) {
 	}
 }
 
-// TestPostgres_CreateOrder_KeyScopedPerUser uses unequal quantities, so a shared key cannot pass as a replay.
+// TestPostgres_CreateOrder_KeyScopedPerUser uses unequal quantities, so a shared key can't pass as a replay.
 func TestPostgres_CreateOrder_KeyScopedPerUser(t *testing.T) {
 	storage := setupTestContainerDB(t)
 

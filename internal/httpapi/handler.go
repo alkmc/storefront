@@ -306,7 +306,7 @@ func (h *Handler) GetOrder(w http.ResponseWriter, r *http.Request) {
 
 	o, err := h.processor.FindOrder(r.Context(), userID, domain.OrderID(id))
 	if err != nil {
-		// a foreign order takes the same path, the caller cannot tell it from a missing one
+		// a foreign order takes the same path, the caller can't tell it from a missing one
 		if errors.Is(err, domain.ErrNotFound) {
 			respondError(w, http.StatusNotFound, "order not found")
 			return

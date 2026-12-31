@@ -188,7 +188,7 @@ func decode(records []*kgo.Record) ([]event.Event, error) {
 	return events, nil
 }
 
-// attempt bounds the handler, so a hung dependency cannot outlast the records' locks.
+// attempt bounds the handler, so a hung dependency can't outlast the records' locks.
 func (c *Consumer) attempt(ctx context.Context, events []event.Event) error {
 	ctx, cancel := context.WithTimeout(ctx, attemptTimeout)
 	defer cancel()

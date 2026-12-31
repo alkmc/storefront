@@ -191,7 +191,7 @@ func exactOrigins(name string, origins []string) error {
 	return nil
 }
 
-// listenPort rejects zero, which binds a random port the rest of the system cannot reach.
+// listenPort rejects zero, which binds a random port the rest of the system can't reach.
 func listenPort(name string, v int) error {
 	if v < 1 || v > maxPort {
 		return fmt.Errorf("%s must be between 1 and %d, got %d", name, maxPort, v)

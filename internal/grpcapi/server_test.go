@@ -131,7 +131,7 @@ func TestServer_BoundsRequestTime(t *testing.T) {
 	}
 }
 
-// TestServer_MethodAccess pins who may call every registered RPC, so a new one cannot ship undecided.
+// TestServer_MethodAccess pins who may call every registered RPC, so a new one can't ship undecided.
 func TestServer_MethodAccess(t *testing.T) {
 	want := map[string]string{
 		catalogv1.ProductService_GetProduct_FullMethodName:     "anyone",

@@ -116,7 +116,7 @@ func (r *Relay) drain(ctx context.Context) (published int, morePending bool, err
 	return r.store.DrainBatch(ctx, r.publishWithTimeout)
 }
 
-// connectWithTimeout bounds a dial by PublishTimeout, so an unresponsive broker cannot hang the relay.
+// connectWithTimeout bounds a dial by PublishTimeout, so an unresponsive broker can't hang the relay.
 func (r *Relay) connectWithTimeout(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.PublishTimeout)
 	defer cancel()

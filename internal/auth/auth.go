@@ -30,7 +30,7 @@ type claims struct {
 	Roles []string `json:"roles,omitempty"`
 }
 
-// NewToken signs an HS256 JWT with the claims struct Verify reads, so the two cannot drift apart.
+// NewToken signs an HS256 JWT with the claims struct Verify reads, so the two can't drift apart.
 func NewToken(secret string, sub uuid.UUID, exp time.Time, roles ...string) (string, error) {
 	c := claims{Subject: sub.String(), ExpiresAt: jwt.NewNumericDate(exp), Roles: roles}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString([]byte(secret))
