@@ -17,7 +17,7 @@ func TestServer_ShutdownTimeoutClosesConnections(t *testing.T) {
 		cancel()
 		<-r.Context().Done()
 	})
-	srv := NewInternalServer(hanging, ServerCfg{ShutdownTimeout: 100 * time.Millisecond},
+	srv := NewServer(hanging, ServerCfg{ShutdownTimeout: 100 * time.Millisecond},
 		slog.New(slog.DiscardHandler))
 
 	var lc net.ListenConfig

@@ -579,7 +579,7 @@ func TestDeleteProduct(t *testing.T) {
 				}
 			},
 			expectedStatus: http.StatusNotFound,
-			expectedMsg:    "unable to delete product, which does not exist",
+			expectedMsg:    "product not found",
 		},
 		{
 			name: "success",
@@ -697,7 +697,7 @@ func TestUpdateProduct(t *testing.T) {
 				}
 			},
 			expectedStatus: http.StatusNotFound,
-			expectedMsg:    "unable to update product, which does not exist",
+			expectedMsg:    "product not found",
 		},
 	}
 

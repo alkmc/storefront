@@ -62,7 +62,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	logger.Info("successfully connected to db")
+	logger.Info("connected to db")
 	defer func() {
 		pool.Close()
 		logger.Info("connection to db closed")
@@ -127,7 +127,7 @@ func serve(
 		return err
 	}
 
-	internalSrv := httpapi.NewInternalServer(
+	internalSrv := httpapi.NewServer(
 		httpapi.NewInternalMux(ih),
 		httpapi.ServerCfg{
 			Addr:            cfg.HTTP.InternalAddress(),
@@ -177,7 +177,7 @@ func newAPIServer(
 	}
 
 	h := httpapi.NewHandler(svc, l)
-	return httpapi.NewPublicServer(
+	return httpapi.NewServer(
 		mw(httpapi.NewMux(h, httpapi.Auth(v))),
 		httpapi.ServerCfg{
 			Addr:            cfg.HTTP.Address(),
@@ -215,6 +215,6 @@ func openValkey(cfg config.Valkey, l *slog.Logger) (valkey.Client, error) {
 		l.Warn("valkey unavailable, product reads go to the database", slog.Any("error", err))
 		return client, nil
 	}
-	l.Info("successfully connected to valkey")
+	l.Info("connected to valkey")
 	return client, nil
 }

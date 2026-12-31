@@ -72,10 +72,7 @@ func (h *Handler) GetByID(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusNotFound, "product not found")
 			return
 		}
-		h.respondServerError(
-			w, err, "failed to find product by id",
-			slog.Any("error", err), slog.String("id", id.String()),
-		)
+		h.respondServerError(w, err, "find product failed", slog.String("id", id.String()))
 		return
 	}
 	respond(w, http.StatusOK, toProductResponse(p))
@@ -96,7 +93,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 
 	page, err := h.processor.FindAll(r.Context(), cursor, limit)
 	if err != nil {
-		h.respondServerError(w, err, "failed to find all products", slog.Any("error", err))
+		h.respondServerError(w, err, "list products failed")
 		return
 	}
 	respond(w, http.StatusOK, toProductsPage(page))
@@ -122,7 +119,7 @@ func (h *Handler) Add(w http.ResponseWriter, r *http.Request) {
 
 	result, err := h.processor.Create(r.Context(), p)
 	if err != nil {
-		h.respondServerError(w, err, "failed to create product", slog.Any("error", err))
+		h.respondServerError(w, err, "create product failed")
 		return
 	}
 	respond(w, http.StatusCreated, toProductResponse(result))
@@ -137,17 +134,14 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 
 	if err := h.processor.Delete(r.Context(), domain.ProductID(id)); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			respondError(w, http.StatusNotFound, "unable to delete product, which does not exist")
+			respondError(w, http.StatusNotFound, "product not found")
 			return
 		}
 		if errors.Is(err, domain.ErrProductInUse) {
 			respondError(w, http.StatusConflict, "product has existing orders")
 			return
 		}
-		h.respondServerError(
-			w, err, "failed to delete product",
-			slog.Any("error", err), slog.String("id", id.String()),
-		)
+		h.respondServerError(w, err, "delete product failed", slog.String("id", id.String()))
 		return
 	}
 	respond(w, http.StatusOK, messageResponse{Message: "product deleted"})
@@ -180,13 +174,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	updated, err := h.processor.Update(r.Context(), p)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			respondError(w, http.StatusNotFound, "unable to update product, which does not exist")
+			respondError(w, http.StatusNotFound, "product not found")
 			return
 		}
-		h.respondServerError(
-			w, err, "failed to update product",
-			slog.Any("error", err), slog.String("id", id.String()),
-		)
+		h.respondServerError(w, err, "update product failed", slog.String("id", id.String()))
 		return
 	}
 	respond(w, http.StatusOK, toProductResponse(updated))
@@ -311,10 +302,7 @@ func (h *Handler) GetOrder(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusNotFound, "order not found")
 			return
 		}
-		h.respondServerError(
-			w, err, "failed to find order",
-			slog.Any("error", err), slog.String("id", id.String()),
-		)
+		h.respondServerError(w, err, "find order failed", slog.String("id", id.String()))
 		return
 	}
 	respond(w, http.StatusOK, toOrderResponse(o))
@@ -339,7 +327,7 @@ func (h *Handler) ListOrders(w http.ResponseWriter, r *http.Request) {
 
 	page, err := h.processor.FindOrders(r.Context(), userID, cursor, limit)
 	if err != nil {
-		h.respondServerError(w, err, "failed to find orders", slog.Any("error", err))
+		h.respondServerError(w, err, "list orders failed")
 		return
 	}
 	respond(w, http.StatusOK, toOrdersPage(page))
@@ -353,10 +341,7 @@ func (h *Handler) respondRestockError(w http.ResponseWriter, err error, productI
 	case errors.Is(err, domain.ErrIdempotencyMismatch):
 		respondError(w, http.StatusUnprocessableEntity, msgIdempotencyMismatch)
 	default:
-		h.respondServerError(
-			w, err, "failed to restock product",
-			slog.Any("error", err), slog.String("product_id", productID.String()),
-		)
+		h.respondServerError(w, err, "restock product failed", slog.String("product_id", productID.String()))
 	}
 }
 
@@ -370,15 +355,14 @@ func (h *Handler) respondOrderError(w http.ResponseWriter, err error, productID 
 	case errors.Is(err, domain.ErrIdempotencyMismatch):
 		respondError(w, http.StatusUnprocessableEntity, msgIdempotencyMismatch)
 	default:
-		h.respondServerError(
-			w, err, "failed to create order",
-			slog.Any("error", err), slog.String("product_id", productID.String()),
-		)
+		h.respondServerError(w, err, "create order failed", slog.String("product_id", productID.String()))
 	}
 }
 
-// respondServerError maps outages, timeouts and client disconnects to their status and logs them.
+// respondServerError logs err and replies with the matching status.
 func (h *Handler) respondServerError(w http.ResponseWriter, err error, logMsg string, attrs ...any) {
+	attrs = append(attrs, slog.Any("error", err))
+
 	switch {
 	case errors.Is(err, domain.ErrUnavailable):
 		h.logger.Warn(logMsg, attrs...)

@@ -117,7 +117,7 @@ func (s *Service) Update(ctx context.Context, p domain.Product) (domain.Product,
 	if err != nil {
 		return domain.Product{}, err
 	}
-	s.invalidate(ctx, uuid.UUID(p.ID))
+	s.invalidate(ctx, p.ID)
 	return updated, nil
 }
 
@@ -125,7 +125,7 @@ func (s *Service) Delete(ctx context.Context, id domain.ProductID) error {
 	if err := s.store.Delete(ctx, id); err != nil {
 		return err
 	}
-	s.invalidate(ctx, uuid.UUID(id))
+	s.invalidate(ctx, id)
 	return nil
 }
 
@@ -137,7 +137,7 @@ func (s *Service) Restock(
 	if err != nil {
 		return domain.Product{}, false, err
 	}
-	s.invalidate(ctx, uuid.UUID(req.ProductID))
+	s.invalidate(ctx, req.ProductID)
 	return p, replayed, nil
 }
 
@@ -157,7 +157,7 @@ func (s *Service) CreateOrder(
 		return domain.Order{}, false, err
 	}
 	if !replayed {
-		s.invalidate(ctx, uuid.UUID(req.ProductID))
+		s.invalidate(ctx, req.ProductID)
 	}
 	return order, replayed, nil
 }
@@ -175,7 +175,7 @@ func (s *Service) fill(
 	return s.cache.Set(ctx, key, p, prev)
 }
 
-func (s *Service) invalidate(ctx context.Context, id uuid.UUID) {
+func (s *Service) invalidate(ctx context.Context, id domain.ProductID) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.loadTimeout)
 	defer cancel()
 

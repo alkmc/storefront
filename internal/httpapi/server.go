@@ -28,8 +28,8 @@ type Server struct {
 	log             *slog.Logger
 }
 
-// NewPublicServer builds the public HTTP server from cfg.
-func NewPublicServer(h http.Handler, cfg ServerCfg, log *slog.Logger) *Server {
+// NewServer builds an HTTP server from cfg.
+func NewServer(h http.Handler, cfg ServerCfg, log *slog.Logger) *Server {
 	return new(Server{
 		srv: &http.Server{
 			Addr:         cfg.Addr,
@@ -37,19 +37,6 @@ func NewPublicServer(h http.Handler, cfg ServerCfg, log *slog.Logger) *Server {
 			ReadTimeout:  cfg.ReadTimeout,
 			WriteTimeout: cfg.WriteTimeout,
 			IdleTimeout:  cfg.IdleTimeout,
-		},
-		shutdownTimeout: cfg.ShutdownTimeout,
-		log:             log,
-	})
-}
-
-// NewInternalServer builds the internal probes server from cfg.
-func NewInternalServer(h http.Handler, cfg ServerCfg, log *slog.Logger) *Server {
-	return new(Server{
-		srv: &http.Server{
-			Addr:        cfg.Addr,
-			Handler:     h,
-			ReadTimeout: cfg.ReadTimeout,
 		},
 		shutdownTimeout: cfg.ShutdownTimeout,
 		log:             log,

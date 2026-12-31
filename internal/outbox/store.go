@@ -25,19 +25,17 @@ type failedRow struct {
 
 // pgStore keeps the outbox rows in Postgres.
 type pgStore struct {
-	pool    *pgxpool.Pool
-	queries *db.Queries
-	cfg     Config
-	log     *slog.Logger
+	pool *pgxpool.Pool
+	cfg  Config
+	log  *slog.Logger
 }
 
 // newStore returns a pgStore that claims and settles rows through the pool.
 func newStore(pool *pgxpool.Pool, cfg Config, log *slog.Logger) *pgStore {
 	return new(pgStore{
-		pool:    pool,
-		queries: db.New(pool),
-		cfg:     cfg,
-		log:     log,
+		pool: pool,
+		cfg:  cfg,
+		log:  log,
 	},
 	)
 }
@@ -56,8 +54,8 @@ func (s *pgStore) DrainBatch(
 		_ = tx.Rollback(context.WithoutCancel(ctx))
 	}()
 
-	q := s.queries.WithTx(tx)
-	batch, err := claimOutbox(ctx, q, s.cfg.BatchSize)
+	queries := db.New(tx)
+	batch, err := claimOutbox(ctx, queries, s.cfg.BatchSize)
 	if err != nil || len(batch) == 0 {
 		return 0, false, err
 	}
@@ -68,13 +66,13 @@ func (s *pgStore) DrainBatch(
 	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
 	defer cancel()
 
-	if err := deleteOutbox(finalizeCtx, q, sent); err != nil {
+	if err := deleteOutbox(finalizeCtx, queries, sent); err != nil {
 		return 0, false, err
 	}
-	if err := bumpAttempts(finalizeCtx, q, rowIDs(retry)); err != nil {
+	if err := bumpAttempts(finalizeCtx, queries, rowIDs(retry)); err != nil {
 		return 0, false, err
 	}
-	if err := deadLetter(finalizeCtx, q, dead); err != nil {
+	if err := deadLetter(finalizeCtx, queries, dead); err != nil {
 		return 0, false, err
 	}
 	if err := tx.Commit(finalizeCtx); err != nil {

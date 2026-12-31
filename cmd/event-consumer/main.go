@@ -72,7 +72,7 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", probes.Healthz)
 	mux.HandleFunc("GET /readyz", probes.Readyz)
-	internalSrv := httpapi.NewInternalServer(
+	internalSrv := httpapi.NewServer(
 		mux,
 		httpapi.ServerCfg{
 			Addr:            internalAddr,
