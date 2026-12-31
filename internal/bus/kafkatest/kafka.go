@@ -16,7 +16,7 @@ import (
 )
 
 // kafkaImage is Confluent 8.4, which ships the Kafka 4.4 that compose.yaml runs.
-const kafkaImage = "confluentinc/confluent-local:8.4.1"
+const kafkaImage = "confluentinc/confluent-local:8.4.2"
 
 // brokerDefault leaves the partition count and replication factor to the broker's settings.
 const brokerDefault = -1
@@ -71,10 +71,10 @@ func (b *Broker) First(t *testing.T, topic string, timeout time.Duration) *kgo.R
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	fetches := c.PollRecords(ctx, 1)
-	if errors.Is(fetches.Err(), context.DeadlineExceeded) {
-		return nil
-	}
 	if err := fetches.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil
+		}
 		t.Fatalf("consume from %s: %v", topic, err)
 	}
 	return fetches.Records()[0]

@@ -18,7 +18,7 @@ fix:
 	go fix -tags integration ./... && golangci-lint run --fix
 
 lint:
-	golangci-lint run && buf lint api && $(MAKE) sqlc-diff k8s-lint
+	@golangci-lint run && buf lint api && $(MAKE) sqlc-diff k8s-lint
 
 deadcode:
 	go run golang.org/x/tools/cmd/deadcode@v0.54.0 -test -tags integration ./...
@@ -35,7 +35,7 @@ sqlc:
 	$(sqlc) generate
 
 sqlc-diff:
-	$(sqlc) diff
+	@$(sqlc) diff
 
 up:
 	docker compose up --build -d
@@ -62,8 +62,8 @@ lag:
 	kaf -b localhost:29092 group describe storefront.inventory
 
 k8s-lint:
-	kubectl kustomize k8s/base > /dev/null
-	kubectl kustomize k8s/migrate > /dev/null
-	kubectl kustomize k8s/api-server > /dev/null
-	kubectl kustomize k8s/event-consumer > /dev/null
-	kube-linter lint --config k8s/.kube-linter.yaml k8s
+	@kubectl kustomize k8s/base > /dev/null
+	@kubectl kustomize k8s/migrate > /dev/null
+	@kubectl kustomize k8s/api-server > /dev/null
+	@kubectl kustomize k8s/event-consumer > /dev/null
+	@kube-linter lint --config k8s/.kube-linter.yaml k8s
