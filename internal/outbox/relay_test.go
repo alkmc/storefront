@@ -203,7 +203,7 @@ func testConfig() Config {
 	return Config{PollInterval: 5 * time.Second, PublishTimeout: 5 * time.Second}
 }
 
-// testRelay builds a Relay on a fake store, which New does not accept.
+// testRelay builds a Relay on a fake store, which New doesn't accept.
 func testRelay(
 	store drainer, pub publisher, cfg Config, log *slog.Logger,
 ) *Relay {

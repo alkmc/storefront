@@ -53,7 +53,7 @@ func TestConsumer_SettlesBatch(t *testing.T) {
 	}
 }
 
-// TestConsumer_RejectsOnlyThePoison pins that one unprocessable event does not take its batch with it.
+// TestConsumer_RejectsOnlyThePoison pins that one unprocessable event doesn't take its batch with it.
 func TestConsumer_RejectsOnlyThePoison(t *testing.T) {
 	t.Parallel()
 	broker := fakeBroker(t)

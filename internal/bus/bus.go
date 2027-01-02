@@ -22,7 +22,7 @@ type Publisher struct {
 	client  *kgo.Client
 }
 
-// NewPublisher returns a Publisher that dials on Connect, so startup does not wait for the broker.
+// NewPublisher returns a Publisher that dials on Connect, so startup doesn't wait for the broker.
 func NewPublisher(brokers []string) *Publisher {
 	return new(Publisher{brokers: brokers})
 }

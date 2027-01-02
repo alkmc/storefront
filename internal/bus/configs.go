@@ -9,7 +9,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
-// setConfigs sends a raw request, as kadm does not cover groups and returns no error for a refused topic.
+// setConfigs sends a raw request, as kadm doesn't cover groups and returns no error for a refused topic.
 func setConfigs(
 	ctx context.Context,
 	client *kgo.Client,

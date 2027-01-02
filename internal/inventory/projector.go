@@ -42,7 +42,7 @@ func (p *Projector) Apply(ctx context.Context, events []event.Event) error {
 	return nil
 }
 
-// applyParams orders events by product, so consumers that lock the same rows do not deadlock.
+// applyParams orders events by product, so consumers that lock the same rows don't deadlock.
 func applyParams(events []event.Event) []db.ApplyEventsParams {
 	params := make([]db.ApplyEventsParams, len(events))
 	for i, e := range events {

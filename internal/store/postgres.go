@@ -92,7 +92,7 @@ func mapDBError(err error) error {
 	return err
 }
 
-// mapNoRows is only for queries where a missing row means the requested entity does not exist.
+// mapNoRows is only for queries where a missing row means the requested entity doesn't exist.
 func mapNoRows(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ErrNotFound

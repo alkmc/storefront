@@ -142,7 +142,7 @@ func TestOutbox_PoisonDeadLettersAfterMaxAttempts(t *testing.T) {
 		return nil
 	})
 
-	// Poison does not stop the batch and costs an attempt with backoff.
+	// Poison doesn't stop the batch and costs an attempt with backoff.
 	n, _, err := storage.DrainBatch(ctx, poisonCreated)
 	if err != nil {
 		t.Fatalf("drain: %v", err)
