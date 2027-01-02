@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/event"
@@ -74,8 +77,9 @@ func (pg *Postgres) listProducts(ctx context.Context, cursor domain.Cursor, n in
 func (pg *Postgres) Update(
 	ctx context.Context, p domain.Product,
 ) (domain.Product, error) {
+	var updated domain.Product
 	err := pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
-		updated, err := q.UpdateProduct(ctx, db.UpdateProductParams{
+		row, err := q.UpdateProduct(ctx, db.UpdateProductParams{
 			ID:         p.ID,
 			Name:       p.Name,
 			PriceMinor: p.Price.MinorAmount,
@@ -84,13 +88,13 @@ func (pg *Postgres) Update(
 		if err != nil {
 			return mapNoRows(err)
 		}
-		p = toProduct(updated)
-		return outbox.Insert(ctx, tx, event.New(event.TypeUpdated, p))
+		updated = toProduct(row)
+		return outbox.Insert(ctx, tx, event.New(event.TypeUpdated, updated))
 	})
 	if err != nil {
 		return domain.Product{}, err
 	}
-	return p, nil
+	return updated, nil
 }
 
 // Restock adds units and stores the updated event in one tx, a known key only returns the current product.
@@ -143,29 +147,29 @@ func (pg *Postgres) Delete(ctx context.Context, id domain.ProductID) error {
 func (pg *Postgres) CreateOrder(
 	ctx context.Context, o domain.Order, idem domain.IdempotencyKey,
 ) (domain.Order, bool, error) {
-	var replayed bool
-	err := pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
+	var (
+		order    domain.Order
+		replayed bool
+	)
+
+	if err := pg.withTx(ctx, func(_ pgx.Tx, q *db.Queries) error {
 		claimed, err := pg.claimKey(ctx, q, o.UserID, idem, hashOrderRequest(o))
 		if err != nil {
 			return err
 		}
 		if !claimed {
 			replayed = true
-			o, err = replayOrder(ctx, q, o.UserID, idem)
+			order, err = replayOrder(ctx, q, o.UserID, idem)
 			return err
 		}
 
-		if o, err = purchaseTx(ctx, tx, q, o); err != nil {
-			return err
-		}
-		return q.LinkIdempotencyKey(ctx, db.LinkIdempotencyKeyParams{
-			OrderID: &o.ID, UserID: o.UserID, Key: idem,
-		})
-	})
-	if err != nil {
+		order, err = purchaseTx(ctx, q, o, idem)
+		return err
+	}); err != nil {
 		return domain.Order{}, false, err
 	}
-	return o, replayed, nil
+
+	return order, replayed, nil
 }
 
 // restockTx does the Restock writes within the caller's tx.
@@ -185,7 +189,9 @@ func restockTx(
 }
 
 // purchaseTx does the CreateOrder writes within the caller's tx.
-func purchaseTx(ctx context.Context, tx pgx.Tx, q *db.Queries, o domain.Order) (domain.Order, error) {
+func purchaseTx(
+	ctx context.Context, q *db.Queries, o domain.Order, idem domain.IdempotencyKey,
+) (domain.Order, error) {
 	row, err := q.PurchaseProduct(ctx, db.PurchaseProductParams{ID: o.ProductID, Quantity: o.Quantity})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -197,22 +203,33 @@ func purchaseTx(ctx context.Context, tx pgx.Tx, q *db.Queries, o domain.Order) (
 	p := toProduct(row)
 	// the order snapshots the unit price returned by the decrement
 	o.UnitPrice = p.Price
-	o.CreatedAt, err = q.InsertOrder(ctx, db.InsertOrderParams{
+	o.CreatedAt, err = placeOrder(ctx, q, o, idem, event.NewPurchased(p, o.Quantity))
+	if err != nil {
+		return domain.Order{}, err
+	}
+	return o, nil
+}
+
+// placeOrder writes the order, its key link and its event in one statement to save round trips.
+func placeOrder(
+	ctx context.Context, q *db.Queries, o domain.Order, idem domain.IdempotencyKey, e event.Event,
+) (time.Time, error) {
+	payload, err := json.Marshal(e)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("marshal event: %w", err)
+	}
+	return q.PlaceOrder(ctx, db.PlaceOrderParams{
 		ID:             o.ID,
 		UserID:         o.UserID,
 		ProductID:      o.ProductID,
 		Quantity:       o.Quantity,
 		UnitPriceMinor: o.UnitPrice.MinorAmount,
 		Currency:       o.UnitPrice.Currency,
+		Key:            idem,
+		MessageID:      e.EventID,
+		EventType:      e.Type,
+		Payload:        payload,
 	})
-	if err != nil {
-		return domain.Order{}, err
-	}
-
-	if err := outbox.Insert(ctx, tx, event.NewPurchased(p, o.Quantity)); err != nil {
-		return domain.Order{}, err
-	}
-	return o, nil
 }
 
 // purchaseNoRowError tells a missing product apart from insufficient stock.

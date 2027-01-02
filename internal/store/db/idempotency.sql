@@ -18,11 +18,6 @@ FROM idempotency_keys ik
 JOIN orders o ON o.id = ik.order_id
 WHERE ik.user_id = $1 AND ik.key = $2;
 
--- name: LinkIdempotencyKey :exec
-UPDATE idempotency_keys
-SET order_id = $3
-WHERE user_id = $1 AND key = $2;
-
 -- name: PurgeIdempotencyKeys :execrows
 DELETE FROM idempotency_keys
 WHERE expires_at < now();

@@ -86,23 +86,6 @@ func (q *Queries) GetIdempotentOrder(ctx context.Context, arg GetIdempotentOrder
 	return i, err
 }
 
-const linkIdempotencyKey = `-- name: LinkIdempotencyKey :exec
-UPDATE idempotency_keys
-SET order_id = $3
-WHERE user_id = $1 AND key = $2
-`
-
-type LinkIdempotencyKeyParams struct {
-	UserID  domain.UserID
-	Key     domain.IdempotencyKey
-	OrderID *domain.OrderID
-}
-
-func (q *Queries) LinkIdempotencyKey(ctx context.Context, arg LinkIdempotencyKeyParams) error {
-	_, err := q.db.Exec(ctx, linkIdempotencyKey, arg.UserID, arg.Key, arg.OrderID)
-	return err
-}
-
 const purgeIdempotencyKeys = `-- name: PurgeIdempotencyKeys :execrows
 DELETE FROM idempotency_keys
 WHERE expires_at < now()

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/alkmc/storefront/internal/domain"
+	"uuid"
 )
 
 const getOrder = `-- name: GetOrder :one
@@ -36,35 +37,6 @@ func (q *Queries) GetOrder(ctx context.Context, arg GetOrderParams) (Order, erro
 		&i.CreatedAt,
 	)
 	return i, err
-}
-
-const insertOrder = `-- name: InsertOrder :one
-INSERT INTO orders (id, user_id, product_id, quantity, unit_price_minor, currency)
-VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING created_at
-`
-
-type InsertOrderParams struct {
-	ID             domain.OrderID
-	UserID         domain.UserID
-	ProductID      domain.ProductID
-	Quantity       int64
-	UnitPriceMinor int64
-	Currency       domain.Currency
-}
-
-func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) (time.Time, error) {
-	row := q.db.QueryRow(ctx, insertOrder,
-		arg.ID,
-		arg.UserID,
-		arg.ProductID,
-		arg.Quantity,
-		arg.UnitPriceMinor,
-		arg.Currency,
-	)
-	var created_at time.Time
-	err := row.Scan(&created_at)
-	return created_at, err
 }
 
 const listOrders = `-- name: ListOrders :many
@@ -148,4 +120,51 @@ func (q *Queries) ListOrdersAfter(ctx context.Context, arg ListOrdersAfterParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const placeOrder = `-- name: PlaceOrder :one
+WITH placed AS (
+    INSERT INTO orders (id, user_id, product_id, quantity, unit_price_minor, currency)
+    VALUES ($1, $2, $3, $4, $5, $6)
+    RETURNING created_at
+), linked AS (
+    UPDATE idempotency_keys
+    SET order_id = $1
+    WHERE user_id = $2 AND key = $7
+), queued AS (
+    INSERT INTO outbox (message_id, event_type, payload)
+    VALUES ($8, $9, $10)
+)
+SELECT created_at FROM placed
+`
+
+type PlaceOrderParams struct {
+	ID             domain.OrderID
+	UserID         domain.UserID
+	ProductID      domain.ProductID
+	Quantity       int64
+	UnitPriceMinor int64
+	Currency       domain.Currency
+	Key            domain.IdempotencyKey
+	MessageID      uuid.UUID
+	EventType      string
+	Payload        []byte
+}
+
+func (q *Queries) PlaceOrder(ctx context.Context, arg PlaceOrderParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, placeOrder,
+		arg.ID,
+		arg.UserID,
+		arg.ProductID,
+		arg.Quantity,
+		arg.UnitPriceMinor,
+		arg.Currency,
+		arg.Key,
+		arg.MessageID,
+		arg.EventType,
+		arg.Payload,
+	)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
 }

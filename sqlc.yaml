@@ -13,6 +13,7 @@ sql:
           - {db_type: timestamptz, go_type: time.Time}
           - {db_type: integer, go_type: int64}
           - {db_type: int, go_type: int64}
+          - {db_type: uuid, go_type: uuid.UUID}
           - {column: products.id, go_type: github.com/alkmc/storefront/internal/domain.ProductID}
           - {column: orders.id, go_type: github.com/alkmc/storefront/internal/domain.OrderID}
           - {column: orders.user_id, go_type: github.com/alkmc/storefront/internal/domain.UserID}
