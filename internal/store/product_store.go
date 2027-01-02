@@ -213,7 +213,7 @@ func purchaseTx(
 func placeOrder(
 	ctx context.Context, q *db.Queries, o domain.Order, idem domain.IdempotencyKey, e event.Event,
 ) (time.Time, error) {
-	payload, err := json.Marshal(e)
+	payload, err := json.Marshal(&e)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("marshal event: %w", err)
 	}
@@ -233,7 +233,7 @@ func placeOrder(
 
 // insertOutbox needs the caller's tx, so the event commits with the change.
 func insertOutbox(ctx context.Context, q *db.Queries, e event.Event) error {
-	payload, err := json.Marshal(e)
+	payload, err := json.Marshal(&e)
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
 	}
