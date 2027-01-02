@@ -9,7 +9,6 @@ import (
 
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/store/db"
-	"github.com/jackc/pgx/v5"
 )
 
 func TestPostgres_CommitIgnoresCancellation(t *testing.T) {
@@ -17,7 +16,7 @@ func TestPostgres_CommitIgnoresCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	id := uuid.NewV7()
 
-	err := storage.withTx(ctx, func(_ pgx.Tx, q *db.Queries) error {
+	err := storage.withTx(ctx, func(q *db.Queries) error {
 		defer cancel()
 		_, err := q.InsertProduct(ctx, db.InsertProductParams{
 			ID: domain.ProductID(id), Name: "Widget", PriceMinor: 1000, Currency: domain.CurrencyPLN, Stock: 5,

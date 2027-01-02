@@ -1,4 +1,4 @@
-// Package outbox stores events in the caller's TX and relays them to the message broker.
+// Package outbox relays stored events to the message broker.
 package outbox
 
 import (

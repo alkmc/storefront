@@ -2,7 +2,6 @@ package outbox
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/alkmc/storefront/internal/event"
 	"github.com/alkmc/storefront/internal/outbox/db"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -23,7 +21,7 @@ type failedRow struct {
 	err error
 }
 
-// pgStore keeps the outbox rows in Postgres.
+// pgStore claims and settles outbox rows in Postgres.
 type pgStore struct {
 	pool *pgxpool.Pool
 	cfg  Config
@@ -84,20 +82,6 @@ func (s *pgStore) DrainBatch(
 
 	full := len(batch) == s.cfg.BatchSize
 	return len(sent), full, transientErr
-}
-
-// Insert stores one pending event in the caller's tx.
-func Insert(ctx context.Context, tx pgx.Tx, e event.Event) error {
-	payload, err := json.Marshal(e)
-	if err != nil {
-		return fmt.Errorf("marshal event: %w", err)
-	}
-	if err := db.New(tx).InsertOutbox(ctx, db.InsertOutboxParams{
-		MessageID: e.EventID, EventType: e.Type, Payload: payload,
-	}); err != nil {
-		return fmt.Errorf("insert outbox: %w", err)
-	}
-	return nil
 }
 
 // claimOutbox locks and returns up to n due rows, skipping rows another relay holds.

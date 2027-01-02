@@ -9,7 +9,6 @@ import (
 
 	"github.com/alkmc/storefront/internal/domain"
 	"github.com/alkmc/storefront/internal/event"
-	"github.com/alkmc/storefront/internal/outbox"
 	"github.com/alkmc/storefront/internal/store/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -19,7 +18,7 @@ import (
 func (pg *Postgres) Save(
 	ctx context.Context, p domain.Product,
 ) (domain.Product, error) {
-	err := pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
+	err := pg.withTx(ctx, func(q *db.Queries) error {
 		version, err := q.InsertProduct(ctx, db.InsertProductParams{
 			ID:         p.ID,
 			Name:       p.Name,
@@ -31,7 +30,7 @@ func (pg *Postgres) Save(
 			return err
 		}
 		p.Version = version
-		return outbox.Insert(ctx, tx, event.New(event.TypeCreated, p))
+		return insertOutbox(ctx, q, event.New(event.TypeCreated, p))
 	})
 	if err != nil {
 		return domain.Product{}, err
@@ -78,7 +77,7 @@ func (pg *Postgres) Update(
 	ctx context.Context, p domain.Product,
 ) (domain.Product, error) {
 	var updated domain.Product
-	err := pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
+	err := pg.withTx(ctx, func(q *db.Queries) error {
 		row, err := q.UpdateProduct(ctx, db.UpdateProductParams{
 			ID:         p.ID,
 			Name:       p.Name,
@@ -89,7 +88,7 @@ func (pg *Postgres) Update(
 			return mapNoRows(err)
 		}
 		updated = toProduct(row)
-		return outbox.Insert(ctx, tx, event.New(event.TypeUpdated, updated))
+		return insertOutbox(ctx, q, event.New(event.TypeUpdated, updated))
 	})
 	if err != nil {
 		return domain.Product{}, err
@@ -105,7 +104,7 @@ func (pg *Postgres) Restock(
 		p        domain.Product
 		replayed bool
 	)
-	err := pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
+	err := pg.withTx(ctx, func(q *db.Queries) error {
 		claimed, err := pg.claimKey(ctx, q, req.UserID, req.IdempotencyKey, hashRestockRequest(req))
 		if err != nil {
 			return err
@@ -119,7 +118,7 @@ func (pg *Postgres) Restock(
 			p = toProduct(row)
 			return nil
 		}
-		p, err = restockTx(ctx, tx, q, req)
+		p, err = restockTx(ctx, q, req)
 		return err
 	})
 	if err != nil {
@@ -130,7 +129,7 @@ func (pg *Postgres) Restock(
 
 // Delete removes the product and stores its deleted event in one tx.
 func (pg *Postgres) Delete(ctx context.Context, id domain.ProductID) error {
-	return pg.withTx(ctx, func(tx pgx.Tx, q *db.Queries) error {
+	return pg.withTx(ctx, func(q *db.Queries) error {
 		version, err := q.DeleteProduct(ctx, id)
 		if err != nil {
 			if isProductInUse(err) {
@@ -139,7 +138,7 @@ func (pg *Postgres) Delete(ctx context.Context, id domain.ProductID) error {
 			return mapNoRows(err)
 		}
 		deleted := domain.Product{ID: id, Version: version}
-		return outbox.Insert(ctx, tx, event.New(event.TypeDeleted, deleted))
+		return insertOutbox(ctx, q, event.New(event.TypeDeleted, deleted))
 	})
 }
 
@@ -152,7 +151,7 @@ func (pg *Postgres) CreateOrder(
 		replayed bool
 	)
 
-	if err := pg.withTx(ctx, func(_ pgx.Tx, q *db.Queries) error {
+	if err := pg.withTx(ctx, func(q *db.Queries) error {
 		claimed, err := pg.claimKey(ctx, q, o.UserID, idem, hashOrderRequest(o))
 		if err != nil {
 			return err
@@ -174,7 +173,7 @@ func (pg *Postgres) CreateOrder(
 
 // restockTx does the Restock writes within the caller's tx.
 func restockTx(
-	ctx context.Context, tx pgx.Tx, q *db.Queries, req domain.RestockRequest,
+	ctx context.Context, q *db.Queries, req domain.RestockRequest,
 ) (domain.Product, error) {
 	row, err := q.AddStock(ctx, db.AddStockParams{ID: req.ProductID, Quantity: req.Quantity})
 	if err != nil {
@@ -182,7 +181,7 @@ func restockTx(
 	}
 
 	p := toProduct(row)
-	if err := outbox.Insert(ctx, tx, event.New(event.TypeUpdated, p)); err != nil {
+	if err := insertOutbox(ctx, q, event.New(event.TypeUpdated, p)); err != nil {
 		return domain.Product{}, err
 	}
 	return p, nil
@@ -230,6 +229,20 @@ func placeOrder(
 		EventType:      e.Type,
 		Payload:        payload,
 	})
+}
+
+// insertOutbox needs the caller's tx, so the event commits with the change.
+func insertOutbox(ctx context.Context, q *db.Queries, e event.Event) error {
+	payload, err := json.Marshal(e)
+	if err != nil {
+		return fmt.Errorf("marshal event: %w", err)
+	}
+	if err := q.InsertOutbox(ctx, db.InsertOutboxParams{
+		MessageID: e.EventID, EventType: e.Type, Payload: payload,
+	}); err != nil {
+		return fmt.Errorf("insert outbox: %w", err)
+	}
+	return nil
 }
 
 // purchaseNoRowError tells a missing product apart from insufficient stock.

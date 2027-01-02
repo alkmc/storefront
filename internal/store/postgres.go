@@ -47,10 +47,10 @@ func (pg *Postgres) Ping(ctx context.Context) error {
 	return pg.pool.Ping(ctx)
 }
 
-// withTx runs fn in a transaction and maps the error of every step, the commit included.
+// withTx runs fn in a transaction and maps its errors.
 func (pg *Postgres) withTx(
 	ctx context.Context,
-	fn func(pgx.Tx, *db.Queries) error,
+	fn func(q *db.Queries) error,
 ) error {
 	tx, err := pg.pool.Begin(ctx)
 	if err != nil {
@@ -60,7 +60,7 @@ func (pg *Postgres) withTx(
 		_ = tx.Rollback(ctx)
 	}()
 
-	if err := fn(tx, pg.queries.WithTx(tx)); err != nil {
+	if err := fn(pg.queries.WithTx(tx)); err != nil {
 		return mapDBError(err)
 	}
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)

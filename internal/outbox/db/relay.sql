@@ -1,7 +1,3 @@
--- name: InsertOutbox :exec
-INSERT INTO outbox (message_id, event_type, payload)
-VALUES (@message_id, @event_type, @payload);
-
 -- name: ClaimOutbox :many
 SELECT id, message_id, event_type, payload, attempts, created_at
 FROM outbox

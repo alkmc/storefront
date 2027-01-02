@@ -286,24 +286,17 @@ func outboxState(t *testing.T, storage *pgStore) []outboxRowState {
 	return out
 }
 
-// seedOutboxRows commits one event per type through Insert, the way a store write does.
+// seedOutboxRows inserts one pending row per type.
 func seedOutboxRows(t *testing.T, storage *pgStore, eventTypes ...string) {
 	t.Helper()
-	tx, err := storage.pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
-
-	for i, typ := range eventTypes {
-		if err := Insert(
-			t.Context(), tx, event.Event{EventID: uuid.NewV7(), Type: typ},
+	for i, eventType := range eventTypes {
+		if _, err := storage.pool.Exec(
+			t.Context(),
+			`INSERT INTO outbox (message_id, event_type, payload) VALUES ($1, $2, '{}')`,
+			uuid.NewV7(), eventType,
 		); err != nil {
 			t.Fatalf("seed outbox row %d: %v", i, err)
 		}
-	}
-	if err := tx.Commit(t.Context()); err != nil {
-		t.Fatalf("commit: %v", err)
 	}
 }
 
